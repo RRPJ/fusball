@@ -700,6 +700,32 @@ class MatchFlowTests(unittest.TestCase):
             for name in ("alice", "bob", "carol"):
                 self.assertRatingPairAlmostEqual(ratings_after[name], ratings_before[name])
 
+            # Rollback also cleans up newly created rating_baselines* when none existed beforehand
+            for baseline_file in tmp_path.glob("rating_baselines*"):
+                baseline_file.unlink()
+            for event_file in tmp_path.glob("player_events*"):
+                event_file.unlink()
+            no_baseline_preview = store.preview_player_deletion("carol")
+
+            def fail_on_new_player_events(filename, *args, **kwargs):
+                if str(filename).endswith("player_events"):
+                    raise OSError("simulated disk failure")
+                return original_open(filename, *args, **kwargs)
+
+            with patch(
+                "services.phone_write_store.shelve.open", side_effect=fail_on_new_player_events
+            ):
+                with self.assertRaises(OSError):
+                    store.delete_player(
+                        "carol",
+                        actor_subject="user_admin",
+                        reason="No-baseline rollback",
+                        request_id="del-fail-nobaseline",
+                        expected_state_hash=str(no_baseline_preview["expected_state_hash"]),
+                    )
+            self.assertEqual(list(tmp_path.glob("rating_baselines*")), [])
+            self.assertIn("carol", store.list_player_keys())
+
             # Pre-existing drift aborts deletion with ReplayParityError
             with shelve.open(str(tmp_path / "playerdb")) as players:
                 players["alice"] = (trueskill.Rating(mu=99, sigma=1), players["alice"][1])

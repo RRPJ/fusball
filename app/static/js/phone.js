@@ -2028,9 +2028,7 @@
       setStatus('Submitting result...');
 
       try {
-        const idempotencyKey = window.crypto && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const idempotencyKey = createIdempotencyKey();
         const response = await apiFetch('/api/matches', {
           method: 'POST',
           trackKey: 'submit',
@@ -2105,6 +2103,19 @@
       }
     }
 
+    function createIdempotencyKey() {
+      return window.crypto && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    }
+
+    function invalidatePlayerStatsCache() {
+      state.playerStats = null;
+      state.playerStatsScope = null;
+      state.playerStatsSystem = null;
+      state.expandedPlayer = null;
+    }
+
     function storedTeamDisplay(team) {
       const names = Array.isArray(team) ? team : [];
       return (names.length === 2 ? [names[1], names[0]] : names).join(' + ');
@@ -2174,9 +2185,7 @@
       if (!window.confirm(`${action === 'void' ? 'Void' : 'Restore'} this match and recalculate rankings?`)) {
         return;
       }
-      const requestId = window.crypto && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const requestId = createIdempotencyKey();
       const response = await apiFetch(`/api/admin/matches/${encodeURIComponent(match.id)}/${action}`, {
         method: 'POST',
         headers: {
@@ -2193,10 +2202,7 @@
         throw new Error(payload.error || `Could not ${action} match.`);
       }
       setAdminMatchesStatus(`Match ${action === 'void' ? 'voided' : 'restored'}.`, 'ok');
-      state.playerStats = null;
-      state.playerStatsScope = null;
-      state.playerStatsSystem = null;
-      state.expandedPlayer = null;
+      invalidatePlayerStatsCache();
       await Promise.all([
         loadAdminMatches(false),
         refreshLeaderboard(),
@@ -2419,9 +2425,7 @@
         return;
       }
 
-      const requestId = window.crypto && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const requestId = createIdempotencyKey();
       confirmBtn.disabled = true;
       try {
         const response = await apiFetch(
@@ -2449,9 +2453,24 @@
             state.selected[slot] = null;
           }
         }
-        state.selectionHistory = state.selectionHistory.filter(
-          (entry) => !entry || String(entry.player || '').toLowerCase() !== deletedKey,
-        );
+        state.selectionHistory = state.selectionHistory
+          .map((snapshotJson) => {
+            try {
+              const snapshot = JSON.parse(snapshotJson);
+              if (!snapshot || typeof snapshot !== 'object') {
+                return null;
+              }
+              for (const slot of Object.keys(snapshot)) {
+                if (snapshot[slot] && String(snapshot[slot]).toLowerCase() === deletedKey) {
+                  snapshot[slot] = null;
+                }
+              }
+              return JSON.stringify(snapshot);
+            } catch {
+              return null;
+            }
+          })
+          .filter(Boolean);
 
         clearAdminDeletePreview();
         const count = Number(payload.deleted_match_count || 0);
@@ -2459,10 +2478,7 @@
           `Deleted ${payload.display_name || payload.player} (${count} match${count === 1 ? '' : 'es'} removed).`,
           'ok',
         );
-        state.playerStats = null;
-        state.playerStatsScope = null;
-        state.playerStatsSystem = null;
-        state.expandedPlayer = null;
+        invalidatePlayerStatsCache();
         await Promise.all([
           loadAdminPlayers(false),
           loadAdminMatches(false),

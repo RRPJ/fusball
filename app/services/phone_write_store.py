@@ -502,28 +502,8 @@ class ShelveWriteStore(BaseWriteStore):
         records: dict[str, MatchRecord],
         current: dict[str, PlayerRating],
     ) -> dict[str, PlayerRating]:
+        baselines = self._read_baseline_ratings_readonly(records, current)
         with shelve.open(str(self.db_dir / "rating_baselines")) as baseline_store:
-            baselines = dict(baseline_store.items())
-            missing = set(current) - set(baselines)
-            for match_id in sorted(records):
-                for player in records[match_id].get("players", []):
-                    name = player["name"].lower()
-                    if name not in missing:
-                        continue
-                    before = player["before"]
-                    baselines[name] = (
-                        trueskill.Rating(
-                            mu=float(before["offense_mu"]),
-                            sigma=float(before["offense_sigma"]),
-                        ),
-                        trueskill.Rating(
-                            mu=float(before["defense_mu"]),
-                            sigma=float(before["defense_sigma"]),
-                        ),
-                    )
-                    missing.remove(name)
-            for name in missing:
-                baselines[name] = current[name]
             for name, rating in baselines.items():
                 baseline_store[name] = rating
         return baselines
@@ -829,6 +809,9 @@ class ShelveWriteStore(BaseWriteStore):
                     baseline_store.clear()
                     for name, rating in previous_baselines.items():
                         baseline_store[name] = rating
+            else:
+                for path in self.db_dir.glob("rating_baselines*"):
+                    path.unlink(missing_ok=True)
             if had_recent and previous_recent is not None:
                 with shelve.open(str(self.db_dir / "recentplayers")) as recent_store:
                     recent_store["names"] = previous_recent
@@ -1000,27 +983,42 @@ class NeonWriteStore(BaseWriteStore):
         )
         return self._decode_history_rows(cur.fetchall())
 
-    def _replayed_transaction_ratings(self, cur) -> dict[str, PlayerRating]:
-        current = self._transaction_ratings(cur)
+    def _load_transaction_replay_state(
+        self,
+        cur,
+        *,
+        current: dict[str, PlayerRating] | None = None,
+    ) -> tuple[dict[str, PlayerRating], dict[str, PlayerRating], list[MatchRecord]]:
+        players = current if current is not None else self._transaction_ratings(cur)
         baselines = self._transaction_baselines(cur)
-        if set(baselines) != set(current):
-            missing = sorted(set(current) - set(baselines))
-            extra = sorted(set(baselines) - set(current))
+        if set(baselines) != set(players):
+            missing = sorted(set(players) - set(baselines))
+            extra = sorted(set(baselines) - set(players))
             raise ReplayParityError(
                 f"rating baseline coverage mismatch; missing={missing}, extra={extra}"
             )
-        return replay_ratings_from_records(self._transaction_history(cur), baselines)
+        return players, baselines, self._transaction_history(cur)
 
-    def _assert_transaction_replay_parity(self, cur) -> None:
-        current = self._transaction_ratings(cur)
-        replayed = self._replayed_transaction_ratings(cur)
-        if set(replayed) != set(current):
+    def _replayed_transaction_ratings(self, cur) -> dict[str, PlayerRating]:
+        _, baselines, records = self._load_transaction_replay_state(cur)
+        return replay_ratings_from_records(records, baselines)
+
+    def _assert_transaction_replay_parity(
+        self,
+        cur,
+        *,
+        current: dict[str, PlayerRating] | None = None,
+    ) -> tuple[dict[str, PlayerRating], dict[str, PlayerRating], list[MatchRecord]]:
+        players, baselines, records = self._load_transaction_replay_state(cur, current=current)
+        replayed = replay_ratings_from_records(records, baselines)
+        if set(replayed) != set(players):
             raise ReplayParityError("replayed player set does not match materialized players")
-        mismatched = [name for name in current if not _ratings_match(current[name], replayed[name])]
+        mismatched = [name for name in players if not _ratings_match(players[name], replayed[name])]
         if mismatched:
             raise ReplayParityError(
                 f"materialized ratings do not match active history replay: {mismatched}"
             )
+        return players, baselines, records
 
     @staticmethod
     def _write_transaction_ratings(cur, ratings: dict[str, PlayerRating]) -> None:
@@ -1291,6 +1289,7 @@ class NeonWriteStore(BaseWriteStore):
     def add_player(self, player_name: str) -> dict[str, object]:
         with self._connect() as conn:
             with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
                 cur.execute("SELECT 1 FROM players WHERE name = %s", (player_name,))
                 if cur.fetchone():
                     raise ValueError("player already exists")
@@ -1645,14 +1644,9 @@ class NeonWriteStore(BaseWriteStore):
                 players = self._transaction_ratings(cur)
                 if player_name not in players:
                     raise KeyError(player_name)
-                baselines = self._transaction_baselines(cur)
-                if set(baselines) != set(players):
-                    missing = sorted(set(players) - set(baselines))
-                    extra = sorted(set(baselines) - set(players))
-                    raise ReplayParityError(
-                        f"rating baseline coverage mismatch; missing={missing}, extra={extra}"
-                    )
-                records = self._transaction_history(cur)
+                players, baselines, records = self._load_transaction_replay_state(
+                    cur, current=players
+                )
         return _compute_deletion_preview(player_name, players, baselines, records)
 
     def delete_player(
@@ -1700,10 +1694,9 @@ class NeonWriteStore(BaseWriteStore):
                 if player_name not in current_players:
                     raise KeyError(player_name)
 
-                self._assert_transaction_replay_parity(cur)
-
-                baselines = self._transaction_baselines(cur)
-                ordered_records = self._transaction_history(cur)
+                current_players, baselines, ordered_records = (
+                    self._assert_transaction_replay_parity(cur, current=current_players)
+                )
                 actual_hash = _deletion_state_hash(
                     player_name, current_players, baselines, ordered_records
                 )

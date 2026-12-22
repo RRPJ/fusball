@@ -43,29 +43,54 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
             enriched_items.append(enriched)
         return jsonify({"count": len(enriched_items), "items": enriched_items})
 
+    def _parse_admin_mutation_envelope() -> (
+        tuple[dict[str, object], str, str, None] | tuple[None, None, None, object]
+    ):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return None, None, None, (jsonify({"error": "request body must be a JSON object"}), 400)
+        reason = payload.get("reason")
+        if not isinstance(reason, str) or len(reason.strip()) < 3:
+            return (
+                None,
+                None,
+                None,
+                (jsonify({"error": "reason must contain at least 3 characters"}), 400),
+            )
+        reason = reason.strip()
+        if len(reason) > 500:
+            return (
+                None,
+                None,
+                None,
+                (jsonify({"error": "reason must not exceed 500 characters"}), 400),
+            )
+        request_id = request.headers.get("Idempotency-Key", "").strip()
+        if not request_id:
+            return (
+                None,
+                None,
+                None,
+                (jsonify({"error": "Idempotency-Key header is required"}), 400),
+            )
+        if len(request_id) > 128:
+            return None, None, None, (jsonify({"error": "idempotency key is too long"}), 400)
+        return payload, reason, request_id, None
+
     def _change_match_lifecycle(match_id: str, target_status: str) -> object:
         match_id = unquote(match_id)
         denied = ctx.require_admin_access()
         if denied is not None:
             return denied
 
-        payload = request.get_json(silent=True)
-        if not isinstance(payload, dict):
-            return jsonify({"error": "request body must be a JSON object"}), 400
-        reason = payload.get("reason")
-        if not isinstance(reason, str) or len(reason.strip()) < 3:
-            return jsonify({"error": "reason must contain at least 3 characters"}), 400
-        reason = reason.strip()
-        if len(reason) > 500:
-            return jsonify({"error": "reason must not exceed 500 characters"}), 400
+        payload, reason, request_id, envelope_error = _parse_admin_mutation_envelope()
+        if envelope_error is not None:
+            return envelope_error
+        assert payload is not None and reason is not None and request_id is not None
+
         expected_version = payload.get("expected_version")
         if not isinstance(expected_version, int) or isinstance(expected_version, bool):
             return jsonify({"error": "expected_version must be an integer"}), 400
-        request_id = request.headers.get("Idempotency-Key", "").strip()
-        if not request_id:
-            return jsonify({"error": "Idempotency-Key header is required"}), 400
-        if len(request_id) > 128:
-            return jsonify({"error": "idempotency key is too long"}), 400
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
@@ -152,25 +177,15 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
         if not normalized:
             return jsonify({"error": "player name must be non-empty"}), 400
 
-        payload = request.get_json(silent=True)
-        if not isinstance(payload, dict):
-            return jsonify({"error": "request body must be a JSON object"}), 400
-        reason = payload.get("reason")
-        if not isinstance(reason, str) or len(reason.strip()) < 3:
-            return jsonify({"error": "reason must contain at least 3 characters"}), 400
-        reason = reason.strip()
-        if len(reason) > 500:
-            return jsonify({"error": "reason must not exceed 500 characters"}), 400
+        payload, reason, request_id, envelope_error = _parse_admin_mutation_envelope()
+        if envelope_error is not None:
+            return envelope_error
+        assert payload is not None and reason is not None and request_id is not None
+
         expected_state_hash = payload.get("expected_state_hash")
         if not isinstance(expected_state_hash, str) or not expected_state_hash.strip():
             return jsonify({"error": "expected_state_hash must be a non-empty string"}), 400
         expected_state_hash = expected_state_hash.strip()
-
-        request_id = request.headers.get("Idempotency-Key", "").strip()
-        if not request_id:
-            return jsonify({"error": "Idempotency-Key header is required"}), 400
-        if len(request_id) > 128:
-            return jsonify({"error": "idempotency key is too long"}), 400
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:

@@ -62,7 +62,7 @@ Routes under `app/blueprints/` are registered by `create_app()`:
   rating history.
 - `write.py`: presence changes, lineup helpers, player creation, and match
   submission.
-- `admin.py`: admin match listing and void/restore lifecycle corrections.
+- `admin.py`: admin match listing, void/restore lifecycle corrections, and player deletion.
 
 Each module exposes a `create_<name>_blueprint(ctx)` factory. The shared
 `PhoneApiContext` in `app/services/phone_request_context.py` supplies store
@@ -79,7 +79,7 @@ rows by immutable Clerk subject.
 | --- | --- |
 | `reader` | Read API routes |
 | `operator` | Reader permissions plus presence, lineup, player, and match writes |
-| `admin` | Operator permissions plus match lifecycle administration |
+| `admin` | Operator permissions plus match lifecycle administration and player deletion |
 
 Auth modes are:
 
@@ -112,6 +112,7 @@ checksummed migrations under `scripts/sql/migrations/` create and evolve:
 - `match_history`
 - `app_users`
 - `match_events` and `rating_baselines`
+- `player_events`
 - `player_presence`
 - `schema_migrations`
 
@@ -133,7 +134,7 @@ Without `DATABASE_URL`, local state is stored in the configured data directory:
 - `playerdb*`: materialized offense/defense ratings
 - `recentplayers*`: recent-player ordering
 - `match_history*`: structured match records
-- `match_events*` and `rating_baselines*`: lifecycle replay state
+- `match_events*`, `player_events*`, and `rating_baselines*`: lifecycle and deletion audit/replay state
 - `logfile.log`: legacy text audit/debug trail
 
 Local presence is intentionally an in-process set owned by the store instance
@@ -156,16 +157,19 @@ lifecycle state and audit provenance; see `docs/data-safety.md`.
 
 ## Write Consistency And Idempotency
 
-Neon rating/history writes use database transactions. Match submit and
-void/restore acquire the same PostgreSQL transaction advisory lock to serialize
-rating replay, and match submit also locks participating player rows. A supplied
+Neon rating/history writes use database transactions. Player creation, match
+submit, void/restore, and admin player deletion acquire the same PostgreSQL
+transaction advisory lock to serialize rating replay and player-roster
+updates, and match submit also locks participating player rows. A supplied
 match `Idempotency-Key` is stored uniquely and replays the original result.
-Admin correction keys are mandatory, and corrections additionally enforce the
-expected lifecycle version, verify replay parity, update lifecycle state,
-append an event, and rematerialize ratings atomically.
+Admin correction and player-deletion keys are mandatory: corrections enforce
+the expected lifecycle version, and player deletions enforce the preview
+`expected_state_hash`, verify replay parity, update state, append an audit
+event, and rematerialize ratings (and active match snapshots on player
+deletion) atomically.
 
 The local shelve adapter uses `phone_api_write.lock` around player creation,
-match submit, and admin correction. Match requests without an idempotency key
+match submit, admin match correction, and admin player deletion. Match requests without an idempotency key
 also use a 60-second process-local signature check as an accidental-repeat
 fallback. Supplied keys are checked against local history, but the file lock
 and in-memory duplicate tracker are local-process mechanisms rather than
