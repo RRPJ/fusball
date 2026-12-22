@@ -352,5 +352,298 @@ def _ratings_match_for_test(left: tuple, right: tuple) -> bool:
     )
 
 
+class EloCalculationAndReplayTests(unittest.TestCase):
+    def test_singles_equal_match_margin_of_victory_and_symmetry(self) -> None:
+        from services.elo import ELO_INITIAL_RATING, calculate_elo_update
+
+        ratings = {
+            "alice": (ELO_INITIAL_RATING, ELO_INITIAL_RATING),
+            "bob": (ELO_INITIAL_RATING, ELO_INITIAL_RATING),
+        }
+
+        updated = calculate_elo_update(ratings, ["alice"], ["bob"], 5, 3)
+
+        # Equal teams (R1=R2=1500): E1=0.5, MOV=ln(3), delta=32*ln(3)*0.5=17.577796618689757
+        self.assertAlmostEqual(updated["alice"][0], 1517.5777966186898, places=9)
+        self.assertAlmostEqual(updated["alice"][1], 1517.5777966186898, places=9)
+        self.assertAlmostEqual(updated["bob"][0], 1482.4222033813102, places=9)
+        self.assertAlmostEqual(updated["bob"][1], 1482.4222033813102, places=9)
+
+        # Larger margin yields larger delta than closer win.
+        blowout = calculate_elo_update(ratings, ["alice"], ["bob"], 5, 0)
+        close = calculate_elo_update(ratings, ["alice"], ["bob"], 5, 4)
+        self.assertAlmostEqual(blowout["alice"][0], 1528.6681515076489, places=9)
+        self.assertAlmostEqual(close["alice"][0], 1511.0903548889592, places=9)
+        self.assertGreater(blowout["alice"][0], updated["alice"][0])
+        self.assertGreater(updated["alice"][0], close["alice"][0])
+
+    def test_favorite_dampening_underdog_upset_and_draws(self) -> None:
+        from services.elo import calculate_elo_update
+
+        ratings = {
+            "alice": (1700.0, 1700.0),
+            "bob": (1500.0, 1500.0),
+        }
+
+        fav_win = calculate_elo_update(ratings, ["alice"], ["bob"], 5, 0)
+        # E1=0.7597469266, MOV=ln(6)*(2.2/2.4), delta=+12.627287762896811
+        self.assertAlmostEqual(fav_win["alice"][0], 1712.627287762897, places=9)
+        self.assertAlmostEqual(fav_win["bob"][0], 1487.372712237103, places=9)
+
+        upset = calculate_elo_update(ratings, ["alice"], ["bob"], 0, 5)
+        # R_winner-R_loser=-200, MOV=ln(6)*(2.2/2.0), delta=-47.91718800135136
+        self.assertAlmostEqual(upset["alice"][0], 1652.0828119986486, places=9)
+        self.assertAlmostEqual(upset["bob"][0], 1547.9171880013514, places=9)
+
+        draw = calculate_elo_update(ratings, ["alice"], ["bob"], 3, 3)
+        # Draw uses MOV=1.0: delta=32*(0.5 - 0.7597469266479578)=-8.311901652734651
+        self.assertAlmostEqual(draw["alice"][0], 1691.6880983472654, places=9)
+        self.assertAlmostEqual(draw["bob"][0], 1508.3119016527346, places=9)
+
+    def test_doubles_uses_active_slot_ratings_and_updates_only_active_slots(self) -> None:
+        from services.elo import calculate_elo_update
+
+        ratings = {
+            "alice": (1600.0, 1400.0),
+            "bob": (1300.0, 1700.0),
+            "carol": (1500.0, 1900.0),
+            "dave": (1800.0, 1500.0),
+        }
+
+        # Internal [offense, defense]: R1=(1600+1700)/2=1650, R2=(1500+1500)/2=1500.
+        updated = calculate_elo_update(ratings, ["alice", "bob"], ["carol", "dave"], 5, 2)
+
+        # Verify inactive slots are completely untouched.
+        self.assertEqual(updated["alice"][1], 1400.0)
+        self.assertEqual(updated["bob"][0], 1300.0)
+        self.assertEqual(updated["carol"][1], 1900.0)
+        self.assertEqual(updated["dave"][0], 1800.0)
+
+        # Active slots change symmetrically by exact delta.
+        delta = updated["alice"][0] - 1600.0
+        self.assertGreater(delta, 0.0)
+        self.assertAlmostEqual(updated["bob"][1] - 1700.0, delta, places=10)
+        self.assertAlmostEqual(updated["carol"][0] - 1500.0, -delta, places=10)
+        self.assertAlmostEqual(updated["dave"][1] - 1500.0, -delta, places=10)
+        # Expected for R1=1650, R2=1500, 5-2: delta=12.318373224079249
+        self.assertAlmostEqual(delta, 12.318373224079249, places=9)
+
+    def test_replay_elo_preserves_float_precision_and_excludes_voided_matches(self) -> None:
+        from services.elo import calculate_elo_update, replay_elo_from_records
+
+        records = [
+            {
+                "id": "m1",
+                "timestamp": "2026-01-01T10:00:00.000000Z",
+                "team1": ["alice"],
+                "team2": ["bob"],
+                "score1": 5,
+                "score2": 3,
+                "status": "active",
+            },
+            {
+                "id": "m2",
+                "timestamp": "2026-01-02T10:00:00.000000Z",
+                "team1": ["carol"],
+                "team2": ["dave"],
+                "score1": 5,
+                "score2": 0,
+                "status": "voided",
+            },
+            {
+                "id": "m3",
+                "timestamp": "2026-01-03T10:00:00.000000Z",
+                "team1": ["alice"],
+                "team2": ["bob"],
+                "score1": 5,
+                "score2": 4,
+                "status": "active",
+            },
+        ]
+
+        replayed = replay_elo_from_records(records)
+        self.assertEqual(set(replayed.keys()), {"alice", "bob"})
+
+        # Exact chained float calculation (no intermediate rounding).
+        step1 = calculate_elo_update(
+            {"alice": (1500.0, 1500.0), "bob": (1500.0, 1500.0)}, ["alice"], ["bob"], 5, 3
+        )
+        step2 = calculate_elo_update(step1, ["alice"], ["bob"], 5, 4)
+        self.assertAlmostEqual(replayed["alice"][0], step2["alice"][0], places=12)
+        self.assertAlmostEqual(replayed["bob"][0], step2["bob"][0], places=12)
+
+    def test_elo_leaderboard_rounding_tie_ranks_omits_unplayed_and_trueskill_fields(self) -> None:
+        from services.leaderboard import load_leaderboard
+
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                for name in ("alice", "bob", "carol", "dave", "unplayed"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+
+            store = ShelveWriteStore(tmp_path)
+            # Symmetric doubles match: alice/bob win 5-3 over carol/dave.
+            # alice (off) and bob (def) gain identical delta -> tied rank "1-2".
+            # carol (off) and dave (def) lose identical delta -> tied rank "3-4".
+            # unplayed has zero active matches -> omitted from Elo leaderboard.
+            store.submit_match(["alice", "bob"], ["carol", "dave"], 5, 3, source="test")
+
+            rows = load_leaderboard(
+                store, limit=50, scope="all", include_player_id=True, system="elo"
+            )
+            names = [row["player_id"] for row in rows]
+            self.assertEqual(set(names), {"alice", "bob", "carol", "dave"})
+            self.assertNotIn("unplayed", names)
+
+            by_id = {row["player_id"]: row for row in rows}
+            # Each player starts at 1500; delta = 16 * ln(3) ≈ 17.5778.
+            # alice: off=1517.5778 -> 1518, def=1500 -> 1500, total=1508.7889 -> 1509.
+            # bob:   off=1500 -> 1500, def=1517.5778 -> 1518, total=1508.7889 -> 1509.
+            self.assertEqual(by_id["alice"]["rank"], "1-2")
+            self.assertEqual(by_id["bob"]["rank"], "1-2")
+            self.assertEqual(by_id["carol"]["rank"], "3-4")
+            self.assertEqual(by_id["dave"]["rank"], "3-4")
+
+            self.assertIs(type(by_id["alice"]["level"]), int)
+            self.assertIs(type(by_id["alice"]["offense_level"]), int)
+            self.assertIs(type(by_id["alice"]["defense_level"]), int)
+            self.assertEqual(by_id["alice"]["level"], 1509)
+            self.assertEqual(by_id["alice"]["offense_level"], 1518)
+            self.assertEqual(by_id["alice"]["defense_level"], 1500)
+            self.assertEqual(by_id["bob"]["offense_level"], 1500)
+            self.assertEqual(by_id["bob"]["defense_level"], 1518)
+            self.assertEqual(by_id["carol"]["level"], 1491)
+
+            for row in rows:
+                for forbidden in ("offense_mu", "offense_sigma", "defense_mu", "defense_sigma"):
+                    self.assertNotIn(forbidden, row)
+
+    def test_elo_scope_semantics_improved_profile_deltas_and_void_restore_parity(self) -> None:
+        from services.elo import calculate_elo_update, elo_total
+        from services.leaderboard import load_leaderboard
+        from services.match_history import (
+            query_player_profile_from_records,
+            query_player_stats_from_records,
+        )
+        from services.phone_write_store import NeonWriteStore
+
+        # Two matches: m1 outside scope (last month), m2 inside scope (this week, doubles).
+        m1 = {
+            "id": "m1",
+            "timestamp": "2026-01-05T10:00:00.000000Z",
+            "team1": ["alice"],
+            "team2": ["bob"],
+            "winner": ["alice"],
+            "score1": 5,
+            "score2": 3,
+            "players": [],
+            "status": "active",
+        }
+        m2 = {
+            "id": "m2",
+            "timestamp": "2026-03-10T10:00:00.000000Z",
+            "team1": ["alice", "carol"],
+            "team2": ["bob", "dave"],
+            "winner": ["alice", "carol"],
+            "score1": 5,
+            "score2": 2,
+            "players": [],
+            "status": "active",
+        }
+        all_records = [m1, m2]
+        scoped_records = [m2]
+
+        # Compute independent expected all-time Elo across m1 -> m2.
+        r0 = {n: (1500.0, 1500.0) for n in ("alice", "bob", "carol", "dave")}
+        after_m1 = {**r0, **calculate_elo_update(r0, ["alice"], ["bob"], 5, 3)}
+        after_m2 = {
+            **after_m1,
+            **calculate_elo_update(after_m1, ["alice", "carol"], ["bob", "dave"], 5, 2),
+        }
+
+        expected_alice_improved = round(elo_total(after_m2["alice"]) - elo_total(after_m1["alice"]))
+        expected_alice_m2_off_delta = round(after_m2["alice"][0] - after_m1["alice"][0])
+
+        stats = query_player_stats_from_records(all_records, scoped_records, system="elo")
+        self.assertIs(type(stats["alice"]["improved"]), int)
+        self.assertEqual(stats["alice"]["improved"], expected_alice_improved)
+
+        profile = query_player_profile_from_records(
+            all_records, scoped_records, "alice", recent_limit=5, system="elo"
+        )
+        self.assertEqual(len(profile["recent_matches"]), 1)
+        m2_delta = profile["recent_matches"][0]["delta"]
+        self.assertIs(type(m2_delta["offense"]), int)
+        self.assertIs(type(m2_delta["defense"]), int)
+        self.assertEqual(m2_delta["offense"], expected_alice_m2_off_delta)
+        self.assertEqual(m2_delta["defense"], 0)
+        self.assertEqual(profile["trend"], {"offense": expected_alice_m2_off_delta, "defense": 0})
+
+        # Verify void/restore and Shelve vs Neon read parity using identical history records.
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                for name in ("alice", "bob", "carol", "dave"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+
+            shelve_store = ShelveWriteStore(tmp_path)
+            first = shelve_store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+            shelve_store.submit_match(["alice", "carol"], ["bob", "dave"], 5, 2, source="test")
+
+            before_void = load_leaderboard(shelve_store, system="elo")
+            shelve_store.change_match_status(
+                first["match_id"],
+                "voided",
+                "user_admin",
+                "Mistake",
+                "void-elo-1",
+                expected_version=1,
+            )
+            after_void = load_leaderboard(shelve_store, system="elo")
+            self.assertNotEqual(before_void, after_void)
+
+            shelve_store.change_match_status(
+                first["match_id"],
+                "active",
+                "user_admin",
+                "Restore",
+                "restore-elo-1",
+                expected_version=2,
+            )
+            after_restore = load_leaderboard(shelve_store, system="elo")
+            self.assertEqual(before_void, after_restore)
+
+            # Parity check: NeonWriteStore over identical active records matches ShelveWriteStore.
+            active_records = [
+                record
+                for _, record in sorted(shelve_store._all_history_records().items())
+                if record.get("status", "active") == "active"
+            ]
+
+            class StubNeonStore(NeonWriteStore):
+                def __init__(self, records):
+                    self._records = records
+
+                def _history_records(self):
+                    return list(self._records)
+
+            neon_store = StubNeonStore(active_records)
+            for scope in ("all", "this_quarter", "this_month", "this_week"):
+                self.assertEqual(
+                    load_leaderboard(
+                        shelve_store, scope=scope, include_player_id=True, system="elo"
+                    ),
+                    load_leaderboard(neon_store, scope=scope, include_player_id=True, system="elo"),
+                )
+                self.assertEqual(
+                    shelve_store.query_player_stats(scope=scope, system="elo"),
+                    neon_store.query_player_stats(scope=scope, system="elo"),
+                )
+                self.assertEqual(
+                    shelve_store.query_player_profile("alice", scope=scope, system="elo"),
+                    neon_store.query_player_profile("alice", scope=scope, system="elo"),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

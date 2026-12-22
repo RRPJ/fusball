@@ -26,9 +26,14 @@
     <section class="standings" aria-labelledby="standings-title">
       <div class="section-heading">
         <div><p class="eyebrow">The rankings</p><h2 id="standings-title">Hiscores <span> / Leaderboard</span></h2></div>
-        <p>Choose a metric and time period to compare players.</p>
+        <p>Choose a rating system, metric, and time period to compare players.</p>
       </div>
       <div id="status" class="muted" role="status" aria-live="polite">Loading standings...</div>
+      <div class="filter-label" id="system-label">Rating system</div>
+      <div class="row filter-row" id="systems" role="group" aria-labelledby="system-label">
+        <button class="btn sort" data-system="trueskill">TrueSkill</button>
+        <button class="btn sort" data-system="elo">Elo</button>
+      </div>
       <div class="filter-label" id="metric-label">Metric <span>· Total level combines offense and defense</span></div>
       <div class="row sort-row" id="metrics" role="group" aria-labelledby="metric-label">
         <button class="btn sort" data-metric="total">Total level</button>

@@ -5,6 +5,7 @@ from __future__ import annotations
 from string import capwords
 
 from flask import Blueprint, jsonify, request
+from services.domain_models import VALID_RATING_SYSTEMS
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
@@ -60,13 +61,18 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
+        system = request.args.get("system", default="trueskill", type=str)
+        if system not in VALID_RATING_SYSTEMS:
+            return jsonify({"error": "invalid system"}), 400
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
             return error_response
         assert store is not None
 
         include_player_id = public_request() or request.args.get("include_player_id") == "1"
-        rows = load_leaderboard(store, limit, scope=scope, include_player_id=include_player_id)
+        rows = load_leaderboard(
+            store, limit, scope=scope, include_player_id=include_player_id, system=system
+        )
         if public_request():
             rows = [
                 pick(
@@ -163,6 +169,9 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
+        system = request.args.get("system", default="trueskill", type=str)
+        if system not in VALID_RATING_SYSTEMS:
+            return jsonify({"error": "invalid system"}), 400
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
@@ -170,7 +179,11 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         assert store is not None
 
         try:
-            stats = store.query_player_stats(scope=scope)
+            stats = (
+                store.query_player_stats(scope=scope)
+                if system == "trueskill"
+                else store.query_player_stats(scope=scope, system=system)
+            )
             if public_request():
                 stats = {
                     name: pick(item, ("win_rate", "streak", "improved", "recent_form_5"))
@@ -208,6 +221,9 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
+        system = request.args.get("system", default="trueskill", type=str)
+        if system not in VALID_RATING_SYSTEMS:
+            return jsonify({"error": "invalid system"}), 400
         recent_limit = request.args.get("recent_limit", default=5, type=int)
         recent_limit = max(1, min(recent_limit, 10))
 
@@ -217,7 +233,13 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         assert store is not None
 
         try:
-            profile = store.query_player_profile(name, scope=scope, recent_limit=recent_limit)
+            profile = (
+                store.query_player_profile(name, scope=scope, recent_limit=recent_limit)
+                if system == "trueskill"
+                else store.query_player_profile(
+                    name, scope=scope, recent_limit=recent_limit, system=system
+                )
+            )
             return jsonify(public_profile(profile) if public_request() else profile)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400

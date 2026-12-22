@@ -12,11 +12,15 @@ from uuid import uuid4
 import trueskill
 
 from services.domain_models import (
+    VALID_RATING_SYSTEMS,
+    EloRating,
     MatchLifecycleResult,
     MatchRecord,
     MatchWriteResult,
     PlayerRating,
+    RatingSystem,
 )
+from services.elo import replay_elo_from_records
 from services.match_history import (
     append_match_history,
     query_player_profile_from_records,
@@ -25,6 +29,7 @@ from services.match_history import (
     query_team_h2h_from_records,
     records_in_scope,
     replay_ratings_from_records,
+    replay_scope_elo_ratings,
     replay_scope_ratings,
 )
 from services.match_history import query_h2h as shelve_query_h2h
@@ -91,7 +96,13 @@ class ShelveWriteStore(BaseWriteStore):
         with shelve.open(str(self.db_dir / "playerdb")) as players:
             return {name: players[name] for name in names if name in players}
 
-    def leaderboard_ratings(self, scope: str) -> dict[str, PlayerRating]:
+    def leaderboard_ratings(
+        self, scope: str, system: RatingSystem = "trueskill"
+    ) -> dict[str, PlayerRating] | dict[str, EloRating]:
+        if system not in VALID_RATING_SYSTEMS:
+            raise ValueError(f"unsupported rating system: {system}")
+        if system == "elo":
+            return replay_scope_elo_ratings(self.db_dir, scope)
         if scope == "all":
             if not self._playerdb_exists():
                 return {}
@@ -105,14 +116,20 @@ class ShelveWriteStore(BaseWriteStore):
     def query_team_h2h(self, team1: Sequence[str], team2: Sequence[str]) -> dict:
         return shelve_query_team_h2h(self.db_dir, team1, team2)
 
-    def query_player_stats(self, scope: str = "all") -> dict[str, dict]:
-        return shelve_query_player_stats(self.db_dir, scope)
+    def query_player_stats(
+        self, scope: str = "all", system: RatingSystem = "trueskill"
+    ) -> dict[str, dict]:
+        return shelve_query_player_stats(self.db_dir, scope, system=system)
 
     def query_player_profile(
-        self, player: str, scope: str = "all", recent_limit: int = 5
+        self,
+        player: str,
+        scope: str = "all",
+        recent_limit: int = 5,
+        system: RatingSystem = "trueskill",
     ) -> dict[str, object]:
         return shelve_query_player_profile(
-            self.db_dir, player, scope=scope, recent_limit=recent_limit
+            self.db_dir, player, scope=scope, recent_limit=recent_limit, system=system
         )
 
     def query_rating_snapshots(self, player: str, n: int = 10) -> list[dict]:
@@ -464,7 +481,13 @@ class NeonWriteStore(BaseWriteStore):
             )
         return ratings
 
-    def leaderboard_ratings(self, scope: str) -> dict[str, PlayerRating]:
+    def leaderboard_ratings(
+        self, scope: str, system: RatingSystem = "trueskill"
+    ) -> dict[str, PlayerRating] | dict[str, EloRating]:
+        if system not in VALID_RATING_SYSTEMS:
+            raise ValueError(f"unsupported rating system: {system}")
+        if system == "elo":
+            return replay_elo_from_records(self._records_for_scope(scope))
         if scope == "all":
             keys = self.list_player_keys()
             return self.get_player_ratings(keys)
@@ -651,23 +674,33 @@ class NeonWriteStore(BaseWriteStore):
     def query_team_h2h(self, team1: Sequence[str], team2: Sequence[str]) -> dict:
         return query_team_h2h_from_records(self._history_records(), team1, team2)
 
-    def query_player_stats(self, scope: str = "all") -> dict[str, dict]:
+    def query_player_stats(
+        self, scope: str = "all", system: RatingSystem = "trueskill"
+    ) -> dict[str, dict]:
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             raise ValueError(f"unsupported scope: {scope}")
+        if system not in VALID_RATING_SYSTEMS:
+            raise ValueError(f"unsupported rating system: {system}")
 
         all_records = self._history_records()
-        scoped_records = self._records_for_scope(scope)
-        return query_player_stats_from_records(all_records, scoped_records)
+        scoped_records = records_in_scope(all_records, scope)
+        return query_player_stats_from_records(all_records, scoped_records, system=system)
 
     def query_player_profile(
-        self, player: str, scope: str = "all", recent_limit: int = 5
+        self,
+        player: str,
+        scope: str = "all",
+        recent_limit: int = 5,
+        system: RatingSystem = "trueskill",
     ) -> dict[str, object]:
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             raise ValueError(f"unsupported scope: {scope}")
+        if system not in VALID_RATING_SYSTEMS:
+            raise ValueError(f"unsupported rating system: {system}")
         all_records = self._history_records()
-        scoped_records = self._records_for_scope(scope)
+        scoped_records = records_in_scope(all_records, scope)
         return query_player_profile_from_records(
-            all_records, scoped_records, player, recent_limit=recent_limit
+            all_records, scoped_records, player, recent_limit=recent_limit, system=system
         )
 
     def query_rating_snapshots(self, player: str, n: int = 10) -> list[dict]:

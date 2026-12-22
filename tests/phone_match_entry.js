@@ -140,6 +140,28 @@ window.addEventListener('load', async () => {
     assert(byId('lbMetricHeader').textContent === 'Improved', 'improved selection missing');
     byId('filterAllBtn').click();
     assert(byId('sortImprovedBtn').disabled, 'improved must be unavailable for all time');
+    // Verify Rating system selector (TrueSkill default -> Elo -> TrueSkill) and snapshot isolation.
+    assert(byId('systemTrueSkillBtn').getAttribute('aria-pressed') === 'true', 'TrueSkill should be default');
+    byId('systemEloBtn').click();
+    const expectedAliceElo = browserTestMode === 'doubles' ? '1526' : '1518';
+    await waitFor(() => byId('leaderboardBody').textContent.includes(expectedAliceElo), 'elo standings did not load');
+    assert(byId('systemEloBtn').getAttribute('aria-pressed') === 'true', 'Elo selection not announced');
+    assert(!byId('leaderboardBody').textContent.includes(newName), 'unplayed player should be omitted in Elo');
+    const eloAliceRow = [...byId('leaderboardBody').querySelectorAll('tr')]
+      .find(row => row.textContent.includes('Alice'));
+    assert(eloAliceRow && eloAliceRow.lastElementChild.textContent === expectedAliceElo, 'elo whole-number rating');
+    eloAliceRow.querySelector('button').click();
+    const expectedEloProfileDelta = browserTestMode === 'doubles' ? 'Off +0 Def +18' : 'Off +18 Def +18';
+    await waitFor(() => byId('leaderboardBody').textContent.includes(expectedEloProfileDelta), 'elo profile whole-number delta missing');
+    assert(!byId('leaderboardBody').textContent.includes('+18.0'), 'elo profile delta must not show decimals');
+    byId('filterThisMonthBtn').click();
+    byId('sortImprovedBtn').click();
+    const expectedEloImproved = browserTestMode === 'doubles' ? '+26' : '+18';
+    await waitFor(() => byId('leaderboardBody').textContent.includes(expectedEloImproved), 'elo improved missing');
+    byId('filterAllBtn').click();
+    await waitFor(() => byId('leaderboardBody').textContent.includes(expectedAliceElo), 'elo all-time return missing');
+    byId('systemTrueSkillBtn').click();
+    await waitFor(() => byId('leaderboardBody').textContent.includes(newName), 'TrueSkill standings did not restore');
     byId('newPlayerName').value = newName;
     byId('addPlayerBtn').click();
     await waitFor(() => byId('addPlayerStatus').classList.contains('bad'), 'duplicate player failure missing');
@@ -148,6 +170,12 @@ window.addEventListener('load', async () => {
     assert(byId('offlineBanner').getClientRects().length > 0, 'offline banner not visible');
     assert(byId('stickyBar').getClientRects().length === 0, 'match entry available offline');
     assert(byId('leaderboardBody').textContent.includes('Alice'), 'cached leaderboard missing');
+    assert(byId('leaderboardBody').textContent.includes(newName), 'cached TrueSkill snapshot missing unplayed player');
+    byId('systemEloBtn').click();
+    assert(byId('leaderboardBody').textContent.includes(expectedAliceElo), 'cached Elo snapshot missing');
+    assert(!byId('leaderboardBody').textContent.includes(newName), 'offline Elo snapshot mixed TrueSkill data');
+    byId('systemTrueSkillBtn').click();
+    assert(byId('leaderboardBody').textContent.includes(newName), 'offline TrueSkill snapshot lost');
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;

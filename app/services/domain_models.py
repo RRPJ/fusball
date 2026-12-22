@@ -8,7 +8,10 @@ import trueskill
 
 PlayerName = str
 PlayerRating = tuple[trueskill.Rating, trueskill.Rating]
+EloRating = tuple[float, float]
 LeaderboardScope = Literal["all", "this_quarter", "this_month", "this_week"]
+RatingSystem = Literal["trueskill", "elo"]
+VALID_RATING_SYSTEMS = frozenset({"trueskill", "elo"})
 
 
 class RatingPayload(TypedDict):

@@ -27,6 +27,9 @@ class PublicLeaderboardTests(unittest.TestCase):
         self.assertIn("Hiscores", page)
         self.assertIn('href="/phone"', page)
         self.assertIn("css/public.css?v=", page)
+        self.assertIn("Rating system", page)
+        self.assertIn('data-system="trueskill"', page)
+        self.assertIn('data-system="elo"', page)
 
     def test_rendered_page_at_phone_and_desktop_widths(self) -> None:
         edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
