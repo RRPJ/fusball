@@ -25,7 +25,7 @@ Clerk authenticates hosted users. Fusball authorizes them from active Neon
 | --- | --- |
 | `reader` | Read-only API access |
 | `operator` | Reader access plus operational writes |
-| `admin` | Operator access plus match lifecycle corrections |
+| `admin` | Operator access plus match lifecycle corrections and player deletion |
 
 Auth modes:
 
@@ -52,10 +52,14 @@ token grants correction access.
 | `GET /api/admin/matches` | admin | Read match lifecycle and audit events |
 | `POST /api/admin/matches/<id>/void` | admin | Void a match and replay ratings |
 | `POST /api/admin/matches/<id>/restore` | admin | Restore a match and replay ratings |
+| `GET /api/admin/players` | admin | List players with match counts and last-played metadata |
+| `GET /api/admin/players/<name>/deletion-preview` | admin | Dry-run player deletion impact and state hash |
+| `POST /api/admin/players/<name>/delete` | admin | Hard-delete a player, delete their matches, and replay ratings/snapshots |
 
 Lineup helpers use POST because they are operator workflow actions, but they do
-not persist a match. There is no API for live score entry, arbitrary match
-editing, or deleting match history.
+not persist a match. There is no API for live score entry or arbitrary match
+editing; managed-admin player deletion is the only operation that physically
+removes match history, and it does so atomically with replay and audit logging.
 
 ## Managed Actor Attribution
 
@@ -113,6 +117,16 @@ still enforces the caller's write permission.
 - `Idempotency-Key` is required, non-empty, and at most 128 characters.
 - The caller must be a managed `admin`.
 
+### Player Deletion
+
+- The target player must exist (except idempotent replays of an already-applied
+  `Idempotency-Key` for that same player).
+- `reason` is required and must contain 3-500 characters after trimming.
+- `expected_state_hash` is required and must match the current active history
+  and target player state token from the deletion preview.
+- `Idempotency-Key` is required, non-empty, and at most 128 characters.
+- The caller must be a managed `admin`.
+
 ## Hosted Neon Consistency
 
 Neon operations use database transactions:
@@ -128,6 +142,13 @@ Neon operations use database transactions:
   materialized-rating replay parity, locks the match row, enforces the expected
   version, updates lifecycle state, appends an event, recomputes ratings from
   active history, and commits atomically.
+- Player deletion acquires the same advisory transaction lock, checks
+  `player_events` idempotency, verifies replay parity and
+  `expected_state_hash`, deletes the player's active and voided matches and
+  `match_events`, removes the player from `players`, `rating_baselines`,
+  `recent_players`, and `player_presence`, replays remaining active matches to
+  update ratings and active match `before`/`after` snapshots, appends a
+  `player_events` delete audit entry, and commits atomically.
 
 The shared advisory lock serializes operations that can change materialized
 ratings or replay history. It replaces the local lock file for Neon-backed
@@ -165,8 +186,9 @@ The shelve adapter sets `uses_local_lock = True`. The API acquires
 `phone_api_write.lock` before:
 
 - player creation,
-- match submission, and
-- void/restore.
+- match submission,
+- void/restore, and
+- admin player deletion.
 
 If the file already exists, the request returns `409` without starting the
 mutation. The lock is released in `finally` after the operation. Presence is

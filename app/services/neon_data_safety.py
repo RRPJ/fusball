@@ -95,6 +95,20 @@ TABLE_SPECS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         "created_at, id",
     ),
+    "player_events": (
+        (
+            "id",
+            "player_name",
+            "event_type",
+            "actor_subject",
+            "reason",
+            "request_id",
+            "deleted_match_count",
+            "deleted_match_ids",
+            "created_at",
+        ),
+        "created_at, id",
+    ),
 }
 
 RESTORE_ORDER = (
@@ -105,6 +119,7 @@ RESTORE_ORDER = (
     "rating_baselines",
     "player_presence",
     "match_events",
+    "player_events",
 )
 
 JSON_COLUMNS = {
@@ -114,7 +129,10 @@ JSON_COLUMNS = {
         "winner",
         "players_payload",
         "record_payload",
-    }
+    },
+    "player_events": {
+        "deleted_match_ids",
+    },
 }
 
 
@@ -288,6 +306,7 @@ def integrity_report(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             "winner": row["winner"],
             "score1": int(row["score1"]),
             "score2": int(row["score2"]),
+            "players": row["players_payload"],
         }
         if any(payload.get(key) != value for key, value in expected_payload.items()):
             payload_mismatches.append(str(row["id"]))
@@ -356,6 +375,31 @@ def integrity_report(snapshot: Mapping[str, Any]) -> dict[str, Any]:
                 1 for event in tables["match_events"] if event["event_type"] == event_type
             )
             for event_type in ("submit", "void", "restore")
+        },
+    }
+
+    player_audit_mismatches: list[str] = []
+    for event in tables["player_events"]:
+        deleted_ids = event.get("deleted_match_ids")
+        deleted_count = event.get("deleted_match_count")
+        if (
+            event.get("event_type") != "delete"
+            or not str(event.get("player_name") or "").strip()
+            or not str(event.get("actor_subject") or "").strip()
+            or not str(event.get("reason") or "").strip()
+            or not isinstance(deleted_ids, list)
+            or not isinstance(deleted_count, int)
+            or isinstance(deleted_count, bool)
+            or len(deleted_ids) != deleted_count
+        ):
+            player_audit_mismatches.append(str(event.get("id", "")))
+    checks["player_audit"] = {
+        "ok": not player_audit_mismatches,
+        "mismatched_event_ids": player_audit_mismatches,
+        "event_counts": {
+            "delete": sum(
+                1 for event in tables["player_events"] if event.get("event_type") == "delete"
+            )
         },
     }
 

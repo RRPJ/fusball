@@ -20,7 +20,7 @@ from services.neon_data_safety import (  # noqa: E402
 )
 from services.neon_migrations import apply_migrations, discover_migrations  # noqa: E402
 from services.phone_write_store import NeonWriteStore  # noqa: E402
-from services.store_contracts import ReplayParityError  # noqa: E402
+from services.store_contracts import LifecycleConflict, ReplayParityError  # noqa: E402
 
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -32,6 +32,7 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
         self.database_url = DATABASE_URL
         with psycopg.connect(self.database_url, autocommit=True) as conn:
             with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS player_events")
                 cur.execute("DROP TABLE IF EXISTS player_presence")
                 cur.execute("DROP TABLE IF EXISTS match_events")
                 cur.execute("DROP TABLE IF EXISTS recent_players")
@@ -255,8 +256,9 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    TRUNCATE match_events, recent_players, match_history,
-                             rating_baselines, app_users, players
+                    TRUNCATE player_events, player_presence, match_events,
+                             recent_players, match_history, rating_baselines,
+                             app_users, players
                     """
                 )
 
@@ -413,6 +415,193 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
             expected_version=1,
         )
         self.assertEqual(load_leaderboard(store, scope="all", system="elo"), [])
+
+    def test_delete_player_atomically_recomputes_snapshots_and_passes_export_restore(self) -> None:
+        store = NeonWriteStore(self.database_url)
+        store.add_player("carol")
+        store.add_player("target")
+        store.set_presence("target", True)
+
+        m1 = store.submit_match(["alice"], ["target"], 5, 1, source="test", idempotency_key="dp-m1")
+        m2 = store.submit_match(["bob"], ["target"], 5, 2, source="test", idempotency_key="dp-m2")
+        store.change_match_status(
+            m2["match_id"], "voided", "user_admin", "Void target match", "dp-vm2", 1
+        )
+        m3 = store.submit_match(["alice"], ["bob"], 5, 3, source="test", idempotency_key="dp-m3")
+        m4 = store.submit_match(["bob"], ["carol"], 5, 4, source="test", idempotency_key="dp-m4")
+        store.change_match_status(
+            m4["match_id"], "voided", "user_admin", "Void unrelated", "dp-vm4", 1
+        )
+
+        # Admin players list places zero-active-match players first
+        admin_players = store.list_admin_players()
+        self.assertEqual(admin_players[0]["name"], "carol")
+
+        preview = store.preview_player_deletion("target")
+        self.assertEqual(preview["active_matches_to_delete"], 1)
+        self.assertEqual(preview["voided_matches_to_delete"], 1)
+        self.assertEqual(preview["total_matches_to_delete"], 2)
+        affected_names = {entry["name"] for entry in preview["affected_players"]}
+        self.assertEqual(affected_names, {"alice", "bob"})
+
+        # Stale state hash rejected without mutating state
+        with self.assertRaises(LifecycleConflict):
+            store.delete_player(
+                "target",
+                actor_subject="user_admin",
+                reason="Stale hash",
+                request_id="dp-stale",
+                expected_state_hash="wrong-hash",
+            )
+        self.assertIn("target", store.list_player_keys())
+
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT players_payload, record_payload FROM match_history WHERE id = %s",
+                    (m4["match_id"],),
+                )
+                m4_before = cur.fetchone()
+
+        deleted = store.delete_player(
+            "target",
+            actor_subject="user_admin",
+            reason="Inactive account removal",
+            request_id="dp-del-1",
+            expected_state_hash=str(preview["expected_state_hash"]),
+        )
+        self.assertEqual(deleted["deleted_match_count"], 2)
+        self.assertEqual(set(deleted["deleted_match_ids"]), {m1["match_id"], m2["match_id"]})
+        self.assertFalse(deleted["idempotent"])
+
+        # Idempotent replay succeeds even after removal; different player fails
+        replayed = store.delete_player(
+            "target",
+            actor_subject="user_admin",
+            reason="Inactive account removal",
+            request_id="dp-del-1",
+            expected_state_hash="stale-now",
+        )
+        self.assertTrue(replayed["idempotent"])
+        self.assertEqual(replayed["deleted_match_count"], 2)
+        with self.assertRaises(LifecycleConflict):
+            store.delete_player(
+                "carol",
+                actor_subject="user_admin",
+                reason="Reuse key",
+                request_id="dp-del-1",
+                expected_state_hash="any",
+            )
+
+        self.assertNotIn("target", store.list_player_keys())
+        self.assertNotIn("target", store.list_active_presence())
+
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM match_history ORDER BY id")
+                self.assertEqual(
+                    {row[0] for row in cur.fetchall()},
+                    {m3["match_id"], m4["match_id"]},
+                )
+                cur.execute(
+                    "SELECT players_payload, record_payload FROM match_history WHERE id = %s",
+                    (m4["match_id"],),
+                )
+                self.assertEqual(cur.fetchone(), m4_before)
+                cur.execute(
+                    "SELECT players_payload, record_payload FROM match_history WHERE id = %s",
+                    (m3["match_id"],),
+                )
+                m3_players_payload, m3_record_payload = cur.fetchone()
+                self.assertEqual(m3_record_payload["players"], m3_players_payload)
+                m3_alice = {p["name"]: p for p in m3_players_payload}["alice"]
+                self.assertAlmostEqual(m3_alice["before"]["offense_mu"], 25.0, places=10)
+
+            artifact = build_export_artifact(conn)
+            self.assertTrue(artifact["integrity"]["ok"], artifact["integrity"])
+            self.assertEqual(artifact["integrity"]["table_counts"]["player_events"], 1)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    TRUNCATE player_events, player_presence, match_events,
+                             recent_players, match_history, rating_baselines,
+                             app_users, players
+                    """
+                )
+
+        with psycopg.connect(self.database_url, autocommit=False) as conn:
+            restored = restore_export_artifact(conn, artifact)
+            conn.commit()
+        self.assertTrue(restored["ok"])
+
+        # Deleted player name can be re-created cleanly
+        store.add_player("target")
+        self.assertIn("target", store.list_player_keys())
+
+        # Pre-existing rating drift aborts deletion with ReplayParityError
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE players SET offense_mu = 99 WHERE name = 'alice'")
+        with self.assertRaises(ReplayParityError):
+            store.delete_player(
+                "target",
+                actor_subject="user_admin",
+                reason="Drift check",
+                request_id="dp-drift",
+                expected_state_hash="any",
+            )
+        self.assertIn("target", store.list_player_keys())
+
+    def test_delete_player_rolls_back_entire_transaction_on_forced_failure(self) -> None:
+        store = NeonWriteStore(self.database_url)
+        store.add_player("target")
+        store.set_presence("target", True)
+        m1 = store.submit_match(
+            ["alice"], ["target"], 5, 2, source="test", idempotency_key="dp-rb-1"
+        )
+        preview = store.preview_player_deletion("target")
+        ratings_before = store.get_player_ratings(["alice", "bob", "target"])
+
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE OR REPLACE FUNCTION reject_player_event_insert() RETURNS trigger AS $$
+                    BEGIN
+                        RAISE EXCEPTION 'forced player event insert failure';
+                    END;
+                    $$ LANGUAGE plpgsql
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TRIGGER reject_player_event_insert
+                    BEFORE INSERT ON player_events
+                    FOR EACH ROW EXECUTE FUNCTION reject_player_event_insert()
+                    """
+                )
+
+        with self.assertRaises(psycopg.errors.RaiseException):
+            store.delete_player(
+                "target",
+                actor_subject="user_admin",
+                reason="Must roll back",
+                request_id="dp-rb-del",
+                expected_state_hash=str(preview["expected_state_hash"]),
+            )
+
+        self.assertIn("target", store.list_player_keys())
+        self.assertIn("target", store.list_active_presence())
+        ratings_after = store.get_player_ratings(["alice", "bob", "target"])
+        for name in ("alice", "bob", "target"):
+            self.assertAlmostEqual(ratings_after[name][0].mu, ratings_before[name][0].mu, places=10)
+            self.assertAlmostEqual(ratings_after[name][1].mu, ratings_before[name][1].mu, places=10)
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM match_history WHERE id = %s", (m1["match_id"],))
+                self.assertEqual(cur.fetchone(), (m1["match_id"],))
+                cur.execute("SELECT COUNT(*) FROM player_events")
+                self.assertEqual(cur.fetchone()[0], 0)
 
 
 if __name__ == "__main__":

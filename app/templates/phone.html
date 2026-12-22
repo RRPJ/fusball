@@ -154,12 +154,24 @@
 
     <section id='adminMatchesSection' class='section'>
       <div class='gazette-section-heading'>
-        <div><div class='gazette-eyebrow'>The record room</div><h2>Match Corrections</h2></div>
+        <div><div class='gazette-eyebrow'>The record room</div><h2>Admin</h2></div>
         <span class='gazette-heading-note'>Admin only</span>
       </div>
-      <div class='muted'>Voiding or restoring a match recalculates rankings. A reason is required and recorded in the audit history.</div>
-      <div id='adminMatchesStatus' class='status' role='status' aria-live='polite'></div>
-      <div id='adminMatchesList' style='display:grid; gap:8px; margin-top:10px;'></div>
+      <div class='row filter-row' role='tablist' aria-label='Admin sections' style='margin-top:8px; margin-bottom:10px;'>
+        <button id='adminTabMatchesBtn' class='btn sort active' type='button' role='tab' aria-selected='true' aria-controls='adminMatchesPanel'>Matches</button>
+        <button id='adminTabPlayersBtn' class='btn sort' type='button' role='tab' aria-selected='false' aria-controls='adminPlayersPanel'>Players</button>
+      </div>
+      <div id='adminMatchesPanel' role='tabpanel' aria-labelledby='adminTabMatchesBtn'>
+        <div class='muted'>Voiding or restoring a match recalculates rankings. A reason is required and recorded in the audit history.</div>
+        <div id='adminMatchesStatus' class='status' role='status' aria-live='polite'></div>
+        <div id='adminMatchesList' style='display:grid; gap:8px; margin-top:10px;'></div>
+      </div>
+      <div id='adminPlayersPanel' role='tabpanel' aria-labelledby='adminTabPlayersBtn' style='display:none;'>
+        <div class='muted'>Players are ordered with zero-match and least-recently-played accounts first. Deleting a player permanently removes them and their matches, recalculating remaining ratings and active match snapshots.</div>
+        <div id='adminPlayersStatus' class='status' role='status' aria-live='polite'></div>
+        <div id='adminPlayerDeletePreview' style='display:none; margin-top:10px;'></div>
+        <div id='adminPlayersList' style='display:grid; gap:8px; margin-top:10px;'></div>
+      </div>
     </section>
     </div>
   </main>

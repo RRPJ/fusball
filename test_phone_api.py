@@ -1328,6 +1328,227 @@ class PhoneApiTests(unittest.TestCase):
                     "user_admin",
                 )
 
+    def test_admin_can_list_preview_and_delete_players_with_full_contract(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            store = ShelveWriteStore(tmp_path)
+            for name in ("alice", "bob", "carol", "target", "idle"):
+                store.add_player(name)
+            store.set_presence("target", True)
+            store.set_presence("alice", True)
+
+            store.submit_match(
+                ["alice"], ["target"], 5, 1, source="test", actor_subject="user_operator"
+            )
+            store.submit_match(
+                ["alice"], ["bob"], 5, 3, source="test", actor_subject="user_operator"
+            )
+
+            class StubAuthenticator:
+                def authenticate(self, request):
+                    role = request.headers.get("X-Test-Role")
+                    if role not in {"reader", "operator", "admin"}:
+                        return None
+                    return AuthActor(f"user_{role}", role.title(), role)
+
+            app = create_app(
+                db_dir=tmp_path,
+                auth_mode="clerk",
+                authenticator=StubAuthenticator(),
+                write_store=store,
+            )
+            client = app.test_client()
+
+            # Authorization checks: unauthenticated -> 401; reader/operator -> 403
+            for method, path, kwargs in (
+                ("get", "/api/admin/players", {}),
+                ("get", "/api/admin/players/target/deletion-preview", {}),
+                (
+                    "post",
+                    "/api/admin/players/target/delete",
+                    {
+                        "headers": {"Idempotency-Key": "unauth-1"},
+                        "json": {"reason": "Cleanup", "expected_state_hash": "abc"},
+                    },
+                ),
+            ):
+                anon = getattr(client, method)(path, **kwargs)
+                self.assertEqual(anon.status_code, 401, f"{method} {path}")
+                for role in ("reader", "operator"):
+                    headers = dict(kwargs.get("headers", {}))
+                    headers["X-Test-Role"] = role
+                    resp = getattr(client, method)(path, **{**kwargs, "headers": headers})
+                    self.assertEqual(resp.status_code, 403, f"{role} {method} {path}")
+
+            admin_headers = {"X-Test-Role": "admin"}
+
+            # List players sorted by zero-match / least-recent first
+            listed = client.get("/api/admin/players", headers=admin_headers)
+            self.assertEqual(listed.status_code, 200)
+            listed_data = listed.get_json()
+            self.assertEqual(listed_data["count"], 5)
+            # carol and idle have 0 matches -> appear first alphabetically
+            self.assertEqual([item["name"] for item in listed_data["items"][:2]], ["carol", "idle"])
+
+            # Unknown player preview -> 404
+            missing_preview = client.get(
+                "/api/admin/players/nobody/deletion-preview", headers=admin_headers
+            )
+            self.assertEqual(missing_preview.status_code, 404)
+
+            # Preview target player
+            preview_resp = client.get(
+                "/api/admin/players/target/deletion-preview", headers=admin_headers
+            )
+            self.assertEqual(preview_resp.status_code, 200)
+            preview = preview_resp.get_json()
+            self.assertEqual(preview["player"], "target")
+            self.assertEqual(preview["active_matches_to_delete"], 1)
+            self.assertEqual(preview["voided_matches_to_delete"], 0)
+            self.assertEqual(preview["total_matches_to_delete"], 1)
+            self.assertTrue(any(p["name"] == "alice" for p in preview["affected_players"]))
+            state_hash = preview["expected_state_hash"]
+
+            # Input validation -> 400
+            for bad_headers, bad_json in (
+                (admin_headers, {"reason": "Valid reason", "expected_state_hash": state_hash}),
+                (
+                    {**admin_headers, "Idempotency-Key": "x" * 129},
+                    {"reason": "Valid reason", "expected_state_hash": state_hash},
+                ),
+                (
+                    {**admin_headers, "Idempotency-Key": "v-1"},
+                    {"reason": "no", "expected_state_hash": state_hash},
+                ),
+                (
+                    {**admin_headers, "Idempotency-Key": "v-2"},
+                    {"reason": "a" * 501, "expected_state_hash": state_hash},
+                ),
+                (
+                    {**admin_headers, "Idempotency-Key": "v-3"},
+                    {"reason": "Valid reason", "expected_state_hash": ""},
+                ),
+            ):
+                bad = client.post(
+                    "/api/admin/players/target/delete",
+                    headers=bad_headers,
+                    json=bad_json,
+                )
+                self.assertEqual(bad.status_code, 400, bad.get_json())
+
+            # Unknown player delete -> 404
+            missing_del = client.post(
+                "/api/admin/players/nobody/delete",
+                headers={**admin_headers, "Idempotency-Key": "del-missing"},
+                json={"reason": "Does not exist", "expected_state_hash": state_hash},
+            )
+            self.assertEqual(missing_del.status_code, 404)
+
+            # Local write lock contention -> 409
+            (tmp_path / WRITE_LOCK_NAME).write_text("another-writer", encoding="utf-8")
+            locked = client.post(
+                "/api/admin/players/target/delete",
+                headers={**admin_headers, "Idempotency-Key": "del-locked"},
+                json={"reason": "Lock test", "expected_state_hash": state_hash},
+            )
+            self.assertEqual(locked.status_code, 409)
+            (tmp_path / WRITE_LOCK_NAME).unlink()
+
+            # Stale expected_state_hash -> 409
+            stale = client.post(
+                "/api/admin/players/target/delete",
+                headers={**admin_headers, "Idempotency-Key": "del-stale"},
+                json={"reason": "Stale token", "expected_state_hash": "outdated-hash"},
+            )
+            self.assertEqual(stale.status_code, 409)
+
+            # Execute deletion -> 200
+            del_headers = {**admin_headers, "Idempotency-Key": "del-target-api-1"}
+            deleted = client.post(
+                "/api/admin/players/target/delete",
+                headers=del_headers,
+                json={"reason": "Inactive player cleanup", "expected_state_hash": state_hash},
+            )
+            self.assertEqual(deleted.status_code, 200)
+            del_body = deleted.get_json()
+            self.assertEqual(del_body["player"], "target")
+            self.assertEqual(del_body["deleted_match_count"], 1)
+            self.assertFalse(del_body["idempotent"])
+
+            # Idempotent replay -> 200 with idempotent: True
+            replayed = client.post(
+                "/api/admin/players/target/delete",
+                headers=del_headers,
+                json={"reason": "Inactive player cleanup", "expected_state_hash": state_hash},
+            )
+            self.assertEqual(replayed.status_code, 200)
+            self.assertTrue(replayed.get_json()["idempotent"])
+
+            # Key reuse for a different player -> 409
+            reused = client.post(
+                "/api/admin/players/idle/delete",
+                headers=del_headers,
+                json={"reason": "Wrong player", "expected_state_hash": state_hash},
+            )
+            self.assertEqual(reused.status_code, 409)
+
+            # All read endpoints reflect post-deletion state with no references to target
+            players_resp = client.get("/api/players", headers=admin_headers).get_json()
+            self.assertNotIn("Target", players_resp["items"])
+            presence_resp = client.get("/api/presence", headers=admin_headers).get_json()
+            self.assertNotIn("target", [p.lower() for p in presence_resp["items"]])
+
+            for scope in ("all", "this_quarter", "this_month", "this_week"):
+                for system in ("trueskill", "elo"):
+                    lb = client.get(
+                        f"/api/leaderboard?scope={scope}&system={system}",
+                        headers=admin_headers,
+                    ).get_json()
+                    self.assertNotIn("Target", [row["name"] for row in lb["items"]])
+
+            stats = client.get("/api/stats?scope=all", headers=admin_headers).get_json()
+            self.assertNotIn("target", stats)
+            self.assertEqual(stats["alice"]["games"], 1)
+
+            alice_profile = client.get(
+                "/api/player/alice/profile?scope=all", headers=admin_headers
+            ).get_json()
+            self.assertEqual(alice_profile["summary"]["games"], 1)
+            self.assertEqual(len(alice_profile["recent_matches"]), 1)
+            self.assertEqual(alice_profile["recent_matches"][0]["opponents"], ["Bob"])
+
+            alice_history = client.get(
+                "/api/player/alice/history?n=10", headers=admin_headers
+            ).get_json()
+            self.assertEqual(alice_history["count"], 1)
+            self.assertAlmostEqual(
+                alice_history["snapshots"][0]["before"]["offense_mu"], 25.0, places=6
+            )
+
+            # Re-creating deleted player succeeds as fresh player
+            recreate = client.post(
+                "/api/players",
+                headers=admin_headers,
+                json={"name": "Target"},
+            )
+            self.assertEqual(recreate.status_code, 201)
+
+            # Pre-existing replay parity drift aborts deletion with 409
+            with shelve.open(str(tmp_path / "playerdb")) as players_db:
+                players_db["alice"] = (trueskill.Rating(mu=99, sigma=1), players_db["alice"][1])
+            drift_preview = client.get(
+                "/api/admin/players/idle/deletion-preview", headers=admin_headers
+            ).get_json()
+            drift_delete = client.post(
+                "/api/admin/players/idle/delete",
+                headers={**admin_headers, "Idempotency-Key": "del-drift-api"},
+                json={
+                    "reason": "Blocked by drift",
+                    "expected_state_hash": drift_preview["expected_state_hash"],
+                },
+            )
+            self.assertEqual(drift_delete.status_code, 409)
+
 
 class C3AnalyticsApiTests(unittest.TestCase):
     operator_token = "secret-token"

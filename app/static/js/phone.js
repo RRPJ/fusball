@@ -50,7 +50,10 @@
       offlineReason: '',
       players: [],
       activePlayers: [],
+      adminTab: 'matches',
       adminMatches: [],
+      adminPlayers: [],
+      adminDeletePreview: null,
       isAdmin: false,
       latestOdds: null,
       currentQuipKey: null,
@@ -1755,6 +1758,26 @@
       }
     }
 
+    function setAdminTab(tab) {
+      state.adminTab = tab === 'players' ? 'players' : 'matches';
+      const matchesBtn = document.getElementById('adminTabMatchesBtn');
+      const playersBtn = document.getElementById('adminTabPlayersBtn');
+      const matchesPanel = document.getElementById('adminMatchesPanel');
+      const playersPanel = document.getElementById('adminPlayersPanel');
+      const isPlayers = state.adminTab === 'players';
+      matchesBtn.classList.toggle('active', !isPlayers);
+      playersBtn.classList.toggle('active', isPlayers);
+      matchesBtn.setAttribute('aria-selected', String(!isPlayers));
+      playersBtn.setAttribute('aria-selected', String(isPlayers));
+      matchesPanel.style.display = isPlayers ? 'none' : 'block';
+      playersPanel.style.display = isPlayers ? 'block' : 'none';
+      if (isPlayers) {
+        loadAdminPlayers().catch((e) => setAdminPlayersStatus(e.message, 'bad'));
+      } else {
+        loadAdminMatches().catch((e) => setAdminMatchesStatus(e.message, 'bad'));
+      }
+    }
+
     function showAdminView() {
       if (state.offline || !state.isAdmin) {
         return;
@@ -1769,7 +1792,7 @@
       document.getElementById('backBtn').style.visibility = 'visible';
       document.getElementById('nextBtn').style.display = 'none';
       document.getElementById('submitBtn').style.display = 'none';
-      loadAdminMatches().catch((e) => setAdminMatchesStatus(e.message, 'bad'));
+      setAdminTab(state.adminTab);
     }
 
     async function refreshLeaderboard() {
@@ -2184,6 +2207,280 @@
       refreshOdds();
     }
 
+    function setAdminPlayersStatus(message, kind = '') {
+      const element = document.getElementById('adminPlayersStatus');
+      element.textContent = message;
+      element.className = `status ${kind}`.trim();
+    }
+
+    function clearAdminDeletePreview() {
+      state.adminDeletePreview = null;
+      const previewContainer = document.getElementById('adminPlayerDeletePreview');
+      previewContainer.replaceChildren();
+      previewContainer.style.display = 'none';
+    }
+
+    function renderAdminDeletePreview() {
+      const previewContainer = document.getElementById('adminPlayerDeletePreview');
+      previewContainer.replaceChildren();
+      const preview = state.adminDeletePreview;
+      if (!preview) {
+        previewContainer.style.display = 'none';
+        return;
+      }
+      previewContainer.style.display = 'block';
+      const card = document.createElement('div');
+      card.className = 'review-card';
+
+      const heading = document.createElement('strong');
+      heading.textContent = `Confirm permanent deletion: ${preview.display_name || preview.player}`;
+
+      const matchSummary = document.createElement('div');
+      matchSummary.className = 'muted';
+      matchSummary.style.marginTop = '4px';
+      matchSummary.textContent =
+        `Matches to delete: ${preview.total_matches_to_delete} total ` +
+        `(${preview.active_matches_to_delete} active, ${preview.voided_matches_to_delete} voided).`;
+
+      const impactHeading = document.createElement('div');
+      impactHeading.className = 'muted';
+      impactHeading.style.marginTop = '8px';
+      const affected = Array.isArray(preview.affected_players) ? preview.affected_players : [];
+      impactHeading.textContent = affected.length
+        ? `Remaining players whose ratings will change (${affected.length}):`
+        : 'No remaining player ratings will change.';
+
+      card.append(heading, matchSummary, impactHeading);
+
+      if (affected.length) {
+        const list = document.createElement('div');
+        list.style.display = 'grid';
+        list.style.gap = '4px';
+        list.style.marginTop = '4px';
+        for (const player of affected) {
+          const row = document.createElement('div');
+          row.className = 'muted';
+          const delta = Number(player.level_delta || 0);
+          const signed = `${delta >= 0 ? '+' : ''}${delta.toFixed(2)}`;
+          row.textContent =
+            `${player.display_name || player.name}: ` +
+            `${Number(player.current_level).toFixed(2)} \u2192 ` +
+            `${Number(player.projected_level).toFixed(2)} (${signed})`;
+          list.appendChild(row);
+        }
+        card.appendChild(list);
+      }
+
+      const reasonLabel = document.createElement('label');
+      reasonLabel.htmlFor = 'adminDeleteReasonInput';
+      reasonLabel.className = 'muted';
+      reasonLabel.style.display = 'block';
+      reasonLabel.style.marginTop = '10px';
+      reasonLabel.textContent = 'Reason for deletion (required, 3-500 characters)';
+
+      const reasonInput = document.createElement('input');
+      reasonInput.id = 'adminDeleteReasonInput';
+      reasonInput.className = 'token';
+      reasonInput.type = 'text';
+      reasonInput.maxLength = 500;
+      reasonInput.placeholder = 'Reason for deleting this player';
+      reasonInput.style.marginTop = '4px';
+
+      const confirmLabel = document.createElement('label');
+      confirmLabel.style.display = 'flex';
+      confirmLabel.style.alignItems = 'center';
+      confirmLabel.style.gap = '8px';
+      confirmLabel.style.marginTop = '8px';
+      const confirmCheckbox = document.createElement('input');
+      confirmCheckbox.id = 'adminDeleteConfirmCheckbox';
+      confirmCheckbox.type = 'checkbox';
+      const confirmText = document.createElement('span');
+      confirmText.className = 'muted';
+      confirmText.textContent =
+        `I confirm permanent deletion of ${preview.display_name || preview.player} and their match history.`;
+      confirmLabel.append(confirmCheckbox, confirmText);
+
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.style.marginTop = '10px';
+      const confirmBtn = document.createElement('button');
+      confirmBtn.id = 'adminConfirmDeleteBtn';
+      confirmBtn.className = 'btn small primary';
+      confirmBtn.type = 'button';
+      confirmBtn.textContent = 'Confirm permanent delete';
+      confirmBtn.addEventListener('click', () => {
+        confirmAdminPlayerDelete(confirmBtn).catch((error) => {
+          setAdminPlayersStatus(error.message, 'bad');
+        });
+      });
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.id = 'adminCancelDeleteBtn';
+      cancelBtn.className = 'btn small';
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        clearAdminDeletePreview();
+        setAdminPlayersStatus('Player deletion cancelled.');
+      });
+
+      actions.append(confirmBtn, cancelBtn);
+      card.append(reasonLabel, reasonInput, confirmLabel, actions);
+      previewContainer.appendChild(card);
+    }
+
+    function renderAdminPlayers() {
+      const container = document.getElementById('adminPlayersList');
+      container.replaceChildren();
+      for (const player of state.adminPlayers) {
+        const card = document.createElement('div');
+        card.className = 'review-card';
+
+        const title = document.createElement('strong');
+        title.textContent = player.display_name || player.name;
+
+        const details = document.createElement('div');
+        details.className = 'muted';
+        const lastPlayed = player.last_match_at ? String(player.last_match_at).slice(0, 10) : 'Never played';
+        const matchWord = player.total_match_count === 1 ? 'match' : 'matches';
+        const voidedNote = player.voided_match_count
+          ? ` (${player.active_match_count} active, ${player.voided_match_count} voided)`
+          : '';
+        details.textContent =
+          `${player.total_match_count} ${matchWord}${voidedNote} \u00b7 ` +
+          `Last played: ${lastPlayed} \u00b7 Level ${Number(player.level).toFixed(2)}`;
+
+        const button = document.createElement('button');
+        button.className = 'btn small';
+        button.type = 'button';
+        button.dataset.playerName = player.name;
+        button.textContent = 'Delete player';
+        button.addEventListener('click', () => {
+          loadAdminPlayerDeletionPreview(player.name).catch((error) => {
+            setAdminPlayersStatus(error.message, 'bad');
+          });
+        });
+
+        card.append(title, details, button);
+        container.appendChild(card);
+      }
+    }
+
+    async function loadAdminPlayers(showStatus = true) {
+      const response = await apiFetch('/api/admin/players', {
+        trackKey: 'admin-players',
+        trackLabel: 'admin players',
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || 'Could not load admin players.');
+      }
+      state.adminPlayers = payload.items || [];
+      renderAdminPlayers();
+      if (showStatus) setAdminPlayersStatus(`${state.adminPlayers.length} players loaded.`, 'ok');
+    }
+
+    async function loadAdminPlayerDeletionPreview(playerName) {
+      setAdminPlayersStatus(`Loading deletion impact for ${playerName}...`);
+      const response = await apiFetch(
+        `/api/admin/players/${encodeURIComponent(playerName)}/deletion-preview`,
+        {
+          trackKey: 'admin-player-preview',
+          trackLabel: 'deletion preview',
+        },
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || 'Could not load deletion preview.');
+      }
+      state.adminDeletePreview = payload;
+      renderAdminDeletePreview();
+      setAdminPlayersStatus(`Review impact for ${payload.display_name || payload.player} before confirming.`);
+    }
+
+    async function confirmAdminPlayerDelete(confirmBtn) {
+      const preview = state.adminDeletePreview;
+      if (!preview) {
+        return;
+      }
+      const reasonInput = document.getElementById('adminDeleteReasonInput');
+      const confirmCheckbox = document.getElementById('adminDeleteConfirmCheckbox');
+      const reason = reasonInput ? reasonInput.value.trim() : '';
+      if (reason.length < 3) {
+        setAdminPlayersStatus('A reason of at least 3 characters is required.', 'bad');
+        return;
+      }
+      if (reason.length > 500) {
+        setAdminPlayersStatus('Reason must not exceed 500 characters.', 'bad');
+        return;
+      }
+      if (!confirmCheckbox || !confirmCheckbox.checked) {
+        setAdminPlayersStatus('Please check the box to confirm permanent deletion.', 'bad');
+        return;
+      }
+
+      const requestId = window.crypto && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      confirmBtn.disabled = true;
+      try {
+        const response = await apiFetch(
+          `/api/admin/players/${encodeURIComponent(preview.player)}/delete`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Idempotency-Key': requestId,
+            },
+            body: JSON.stringify({
+              reason,
+              expected_state_hash: preview.expected_state_hash,
+            }),
+          },
+        );
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(payload.error || 'Could not delete player.');
+        }
+
+        const deletedKey = String(payload.player || preview.player).toLowerCase();
+        for (const slot of Object.keys(state.selected)) {
+          if (state.selected[slot] && state.selected[slot].toLowerCase() === deletedKey) {
+            state.selected[slot] = null;
+          }
+        }
+        state.selectionHistory = state.selectionHistory.filter(
+          (entry) => !entry || String(entry.player || '').toLowerCase() !== deletedKey,
+        );
+
+        clearAdminDeletePreview();
+        const count = Number(payload.deleted_match_count || 0);
+        setAdminPlayersStatus(
+          `Deleted ${payload.display_name || payload.player} (${count} match${count === 1 ? '' : 'es'} removed).`,
+          'ok',
+        );
+        state.playerStats = null;
+        state.playerStatsScope = null;
+        state.playerStatsSystem = null;
+        state.expandedPlayer = null;
+        await Promise.all([
+          loadAdminPlayers(false),
+          loadAdminMatches(false),
+          refreshLeaderboard(),
+          fetchLeaderboardStats(),
+          loadPlayers(),
+          refreshPresence(),
+        ]);
+        renderSlots();
+        updateSummary();
+        updateReview();
+        refreshH2H();
+        refreshOdds();
+      } finally {
+        confirmBtn.disabled = false;
+      }
+    }
+
     document.getElementById('modeSingles').addEventListener('click', () => setMode('singles'));
     document.getElementById('modeDoubles').addEventListener('click', () => setMode('doubles'));
     document.getElementById('slotRedOff').addEventListener('click', () => setActiveSlot('red_offense'));
@@ -2224,6 +2521,8 @@
     stepButtons[3].addEventListener('click', () => setStep(3));
     stepButtons[4].addEventListener('click', () => setStep(4));
     adminNavBtn.addEventListener('click', showAdminView);
+    document.getElementById('adminTabMatchesBtn').addEventListener('click', () => setAdminTab('matches'));
+    document.getElementById('adminTabPlayersBtn').addEventListener('click', () => setAdminTab('players'));
 
     const readPinInput = document.getElementById('readPin');
     const writePinInput = document.getElementById('writePin');

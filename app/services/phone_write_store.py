@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shelve
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
+from string import capwords
+from typing import Mapping, Sequence
 from uuid import uuid4
 
 import trueskill
+from odds import playerLevel
 
 from services.domain_models import (
     EloRating,
@@ -28,6 +31,7 @@ from services.match_history import (
     query_rating_snapshots_from_records,
     query_team_h2h_from_records,
     records_in_scope,
+    replay_ratings_and_snapshots_from_records,
     replay_ratings_from_records,
     replay_scope_elo_ratings,
     replay_scope_ratings,
@@ -61,6 +65,192 @@ def _ratings_match(left: PlayerRating, right: PlayerRating) -> bool:
         and abs(left_rating.sigma - right_rating.sigma) <= RATING_TOLERANCE
         for left_rating, right_rating in zip(left, right)
     )
+
+
+def _record_involves_player(record: MatchRecord, player_name: str) -> bool:
+    team1 = [str(name).lower() for name in record.get("team1", [])]
+    team2 = [str(name).lower() for name in record.get("team2", [])]
+    return player_name in team1 or player_name in team2
+
+
+def _build_admin_player_summaries(
+    players: Mapping[str, PlayerRating],
+    records: Sequence[MatchRecord],
+) -> list[dict[str, object]]:
+    stats: dict[str, dict[str, object]] = {
+        name: {
+            "active_match_count": 0,
+            "voided_match_count": 0,
+            "last_active_at": None,
+            "last_any_at": None,
+        }
+        for name in players
+    }
+    for record in records:
+        status = record.get("status", "active")
+        timestamp = str(record.get("timestamp", "") or "") or None
+        participants = {
+            str(name).lower()
+            for name in list(record.get("team1", [])) + list(record.get("team2", []))
+        }
+        for name in participants:
+            bucket = stats.get(name)
+            if bucket is None:
+                continue
+            if status == "active":
+                bucket["active_match_count"] = int(bucket["active_match_count"]) + 1
+                prev_active = bucket["last_active_at"]
+                if timestamp and (prev_active is None or timestamp > str(prev_active)):
+                    bucket["last_active_at"] = timestamp
+            else:
+                bucket["voided_match_count"] = int(bucket["voided_match_count"]) + 1
+            prev_any = bucket["last_any_at"]
+            if timestamp and (prev_any is None or timestamp > str(prev_any)):
+                bucket["last_any_at"] = timestamp
+
+    items: list[dict[str, object]] = []
+    for name, rating in players.items():
+        bucket = stats[name]
+        active_count = int(bucket["active_match_count"])
+        voided_count = int(bucket["voided_match_count"])
+        total_count = active_count + voided_count
+        last_match_at = bucket["last_active_at"] or bucket["last_any_at"]
+        items.append(
+            {
+                "name": name,
+                "display_name": capwords(name),
+                "active_match_count": active_count,
+                "voided_match_count": voided_count,
+                "total_match_count": total_count,
+                "last_match_at": last_match_at,
+                "level": round(playerLevel(rating), 2),
+                "offense_level": round(trueskill.expose(rating[0]), 2),
+                "defense_level": round(trueskill.expose(rating[1]), 2),
+                "offense_mu": round(rating[0].mu, 2),
+                "offense_sigma": round(rating[0].sigma, 2),
+                "defense_mu": round(rating[1].mu, 2),
+                "defense_sigma": round(rating[1].sigma, 2),
+            }
+        )
+
+    items.sort(
+        key=lambda item: (
+            0 if int(item["total_match_count"]) == 0 else 1,
+            0 if int(item["active_match_count"]) == 0 else 1,
+            str(item["last_match_at"] or ""),
+            str(item["name"]),
+        )
+    )
+    return items
+
+
+def _deletion_state_hash(
+    player_name: str,
+    players: Mapping[str, PlayerRating],
+    baselines: Mapping[str, PlayerRating],
+    ordered_records: Sequence[MatchRecord],
+) -> str:
+    payload = {
+        "player": player_name,
+        "players": {
+            name: [
+                float(rating[0].mu),
+                float(rating[0].sigma),
+                float(rating[1].mu),
+                float(rating[1].sigma),
+            ]
+            for name, rating in sorted(players.items())
+        },
+        "baselines": {
+            name: [
+                float(rating[0].mu),
+                float(rating[0].sigma),
+                float(rating[1].mu),
+                float(rating[1].sigma),
+            ]
+            for name, rating in sorted(baselines.items())
+        },
+        "matches": [
+            [
+                str(record.get("id", "")),
+                str(record.get("status", "active")),
+                int(record.get("version", 1)),
+                [str(n).lower() for n in record.get("team1", [])],
+                [str(n).lower() for n in record.get("team2", [])],
+                int(record.get("score1", 0)),
+                int(record.get("score2", 0)),
+            ]
+            for record in ordered_records
+        ],
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _compute_deletion_preview(
+    player_name: str,
+    players: Mapping[str, PlayerRating],
+    baselines: Mapping[str, PlayerRating],
+    ordered_records: Sequence[MatchRecord],
+) -> dict[str, object]:
+    to_delete = [r for r in ordered_records if _record_involves_player(r, player_name)]
+    remaining = [r for r in ordered_records if not _record_involves_player(r, player_name)]
+    active_to_delete = [r for r in to_delete if r.get("status", "active") == "active"]
+    voided_to_delete = [r for r in to_delete if r.get("status", "active") != "active"]
+
+    remaining_baselines = {
+        name: rating for name, rating in baselines.items() if name != player_name
+    }
+    projected_ratings, _ = replay_ratings_and_snapshots_from_records(remaining, remaining_baselines)
+
+    affected_players: list[dict[str, object]] = []
+    for name in sorted(remaining_baselines):
+        current_rating = players[name]
+        projected_rating = projected_ratings[name]
+        if _ratings_match(current_rating, projected_rating):
+            continue
+        current_level = round(playerLevel(current_rating), 2)
+        projected_level = round(playerLevel(projected_rating), 2)
+        current_off = round(trueskill.expose(current_rating[0]), 2)
+        projected_off = round(trueskill.expose(projected_rating[0]), 2)
+        current_def = round(trueskill.expose(current_rating[1]), 2)
+        projected_def = round(trueskill.expose(projected_rating[1]), 2)
+        affected_players.append(
+            {
+                "name": name,
+                "display_name": capwords(name),
+                "current_level": current_level,
+                "projected_level": projected_level,
+                "level_delta": round(projected_level - current_level, 2),
+                "current_offense_level": current_off,
+                "projected_offense_level": projected_off,
+                "offense_delta": round(projected_off - current_off, 2),
+                "current_defense_level": current_def,
+                "projected_defense_level": projected_def,
+                "defense_delta": round(projected_def - current_def, 2),
+                "current_offense_mu": round(current_rating[0].mu, 2),
+                "projected_offense_mu": round(projected_rating[0].mu, 2),
+                "current_defense_mu": round(current_rating[1].mu, 2),
+                "projected_defense_mu": round(projected_rating[1].mu, 2),
+            }
+        )
+
+    return {
+        "player": player_name,
+        "display_name": capwords(player_name),
+        "active_matches_to_delete": len(active_to_delete),
+        "voided_matches_to_delete": len(voided_to_delete),
+        "total_matches_to_delete": len(to_delete),
+        "affected_players": affected_players,
+        "expected_state_hash": _deletion_state_hash(
+            player_name, players, baselines, ordered_records
+        ),
+    }
 
 
 class ShelveWriteStore(BaseWriteStore):
@@ -430,6 +620,235 @@ class ShelveWriteStore(BaseWriteStore):
             "match_id": match_id,
             "status": target_status,
             "version": current_version + 1,
+            "idempotent": False,
+        }
+
+    def _read_all_players(self) -> dict[str, PlayerRating]:
+        if not self._playerdb_exists():
+            return {}
+        with shelve.open(str(self.db_dir / "playerdb")) as players:
+            return dict(players.items())
+
+    def _read_baseline_ratings_readonly(
+        self,
+        records: Mapping[str, MatchRecord],
+        current: Mapping[str, PlayerRating],
+    ) -> dict[str, PlayerRating]:
+        baselines: dict[str, PlayerRating] = {}
+        if any(self.db_dir.glob("rating_baselines*")):
+            with shelve.open(str(self.db_dir / "rating_baselines")) as baseline_store:
+                baselines = dict(baseline_store.items())
+        missing = set(current) - set(baselines)
+        for match_id in sorted(records):
+            for player in records[match_id].get("players", []):
+                name = player["name"].lower()
+                if name not in missing:
+                    continue
+                before = player["before"]
+                baselines[name] = (
+                    trueskill.Rating(
+                        mu=float(before["offense_mu"]),
+                        sigma=float(before["offense_sigma"]),
+                    ),
+                    trueskill.Rating(
+                        mu=float(before["defense_mu"]),
+                        sigma=float(before["defense_sigma"]),
+                    ),
+                )
+                missing.remove(name)
+        for name in missing:
+            baselines[name] = current[name]
+        return baselines
+
+    def list_admin_players(self) -> list[dict[str, object]]:
+        players = self._read_all_players()
+        records = self._all_history_records()
+        ordered = [records[match_id] for match_id in sorted(records)]
+        return _build_admin_player_summaries(players, ordered)
+
+    def preview_player_deletion(self, player_name: str) -> dict[str, object]:
+        player_name = player_name.strip().lower()
+        players = self._read_all_players()
+        if player_name not in players:
+            raise KeyError(player_name)
+        records = self._all_history_records()
+        ordered = [records[match_id] for match_id in sorted(records)]
+        baselines = self._read_baseline_ratings_readonly(records, players)
+        return _compute_deletion_preview(player_name, players, baselines, ordered)
+
+    def delete_player(
+        self,
+        player_name: str,
+        *,
+        actor_subject: str,
+        reason: str,
+        request_id: str,
+        expected_state_hash: str,
+    ) -> dict[str, object]:
+        player_name = player_name.strip().lower()
+
+        if any(self.db_dir.glob("player_events*")):
+            with shelve.open(str(self.db_dir / "player_events")) as events:
+                for event in events.values():
+                    if event.get("request_id") == request_id:
+                        if event.get("player_name") != player_name:
+                            raise LifecycleConflict(
+                                "request ID was already used for another player deletion"
+                            )
+                        deleted_ids = list(event.get("deleted_match_ids", []))
+                        return {
+                            "player": player_name,
+                            "display_name": capwords(player_name),
+                            "deleted_match_count": int(
+                                event.get("deleted_match_count", len(deleted_ids))
+                            ),
+                            "deleted_match_ids": deleted_ids,
+                            "idempotent": True,
+                        }
+
+        current_players = self._read_all_players()
+        if player_name not in current_players:
+            raise KeyError(player_name)
+
+        records = self._all_history_records()
+        ordered_ids = sorted(records)
+        ordered_records = [records[match_id] for match_id in ordered_ids]
+        baselines = self._read_baseline_ratings_readonly(records, current_players)
+
+        replayed_before = replay_ratings_from_records(ordered_records, baselines)
+        if set(replayed_before) != set(current_players) or any(
+            not _ratings_match(replayed_before[name], current_players[name])
+            for name in current_players
+        ):
+            raise ReplayParityError("materialized ratings do not match active history replay")
+
+        actual_hash = _deletion_state_hash(player_name, current_players, baselines, ordered_records)
+        if expected_state_hash != actual_hash:
+            raise LifecycleConflict("player deletion preview is stale; refresh and retry")
+
+        deleted_match_ids = [
+            match_id
+            for match_id in ordered_ids
+            if _record_involves_player(records[match_id], player_name)
+        ]
+        deleted_match_id_set = set(deleted_match_ids)
+        remaining_records = [
+            records[match_id] for match_id in ordered_ids if match_id not in deleted_match_id_set
+        ]
+        remaining_baselines = {
+            name: rating for name, rating in baselines.items() if name != player_name
+        }
+        replayed_ratings, replayed_snapshots = replay_ratings_and_snapshots_from_records(
+            remaining_records, remaining_baselines
+        )
+
+        # Capture pre-mutation snapshots for rollback on partial failure.
+        had_baselines = any(self.db_dir.glob("rating_baselines*"))
+        previous_baselines: dict[str, PlayerRating] = {}
+        if had_baselines:
+            with shelve.open(str(self.db_dir / "rating_baselines")) as baseline_store:
+                previous_baselines = dict(baseline_store.items())
+
+        had_recent = any(self.db_dir.glob("recentplayers*"))
+        previous_recent: list[str] | None = None
+        if had_recent:
+            with shelve.open(str(self.db_dir / "recentplayers")) as recent_store:
+                if "names" in recent_store:
+                    previous_recent = list(recent_store["names"])
+
+        had_history = any(self.db_dir.glob("match_history*"))
+        had_match_events = any(self.db_dir.glob("match_events*"))
+        previous_match_events: dict[str, dict[str, object]] = {}
+        if had_match_events:
+            with shelve.open(str(self.db_dir / "match_events")) as event_store:
+                previous_match_events = dict(event_store.items())
+
+        previous_presence = set(self._active_presence)
+
+        try:
+            with shelve.open(str(self.db_dir / "playerdb")) as players:
+                if player_name in players:
+                    del players[player_name]
+                for name, rating in replayed_ratings.items():
+                    players[name] = rating
+
+            with shelve.open(str(self.db_dir / "rating_baselines")) as baseline_store:
+                if player_name in baseline_store:
+                    del baseline_store[player_name]
+                for name, rating in remaining_baselines.items():
+                    baseline_store[name] = rating
+
+            if had_recent:
+                with shelve.open(str(self.db_dir / "recentplayers")) as recent_store:
+                    names = list(recent_store.get("names", []))
+                    recent_store["names"] = [n for n in names if n != player_name]
+
+            if had_history:
+                with shelve.open(str(self.db_dir / "match_history")) as history:
+                    for match_id in deleted_match_ids:
+                        if match_id in history:
+                            del history[match_id]
+                    for match_id, snapshot in replayed_snapshots.items():
+                        updated_record = dict(records[match_id])
+                        updated_record["players"] = snapshot
+                        history[match_id] = updated_record
+
+            if had_match_events and deleted_match_id_set:
+                with shelve.open(str(self.db_dir / "match_events")) as event_store:
+                    keys_to_delete = [
+                        key
+                        for key, event in event_store.items()
+                        if event.get("match_id") in deleted_match_id_set
+                    ]
+                    for key in keys_to_delete:
+                        del event_store[key]
+
+            self._active_presence.discard(player_name)
+
+            with shelve.open(str(self.db_dir / "player_events")) as event_store:
+                event_id = uuid4().hex
+                event_store[event_id] = {
+                    "id": event_id,
+                    "player_name": player_name,
+                    "event_type": "delete",
+                    "actor_subject": actor_subject,
+                    "reason": reason,
+                    "request_id": request_id,
+                    "deleted_match_count": len(deleted_match_ids),
+                    "deleted_match_ids": deleted_match_ids,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+        except Exception:
+            self._active_presence = previous_presence
+            with shelve.open(str(self.db_dir / "playerdb")) as players:
+                players.clear()
+                for name, rating in current_players.items():
+                    players[name] = rating
+            if had_baselines:
+                with shelve.open(str(self.db_dir / "rating_baselines")) as baseline_store:
+                    baseline_store.clear()
+                    for name, rating in previous_baselines.items():
+                        baseline_store[name] = rating
+            if had_recent and previous_recent is not None:
+                with shelve.open(str(self.db_dir / "recentplayers")) as recent_store:
+                    recent_store["names"] = previous_recent
+            if had_history:
+                with shelve.open(str(self.db_dir / "match_history")) as history:
+                    history.clear()
+                    for match_id, record in records.items():
+                        history[match_id] = record
+            if had_match_events:
+                with shelve.open(str(self.db_dir / "match_events")) as event_store:
+                    event_store.clear()
+                    for key, event in previous_match_events.items():
+                        event_store[key] = event
+            raise
+
+        return {
+            "player": player_name,
+            "display_name": capwords(player_name),
+            "deleted_match_count": len(deleted_match_ids),
+            "deleted_match_ids": deleted_match_ids,
             "idempotent": False,
         }
 
@@ -1209,6 +1628,182 @@ class NeonWriteStore(BaseWriteStore):
             "match_id": match_id,
             "status": target_status,
             "version": next_version,
+            "idempotent": False,
+        }
+
+    def list_admin_players(self) -> list[dict[str, object]]:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                players = self._transaction_ratings(cur)
+                records = self._transaction_history(cur)
+        return _build_admin_player_summaries(players, records)
+
+    def preview_player_deletion(self, player_name: str) -> dict[str, object]:
+        player_name = player_name.strip().lower()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                players = self._transaction_ratings(cur)
+                if player_name not in players:
+                    raise KeyError(player_name)
+                baselines = self._transaction_baselines(cur)
+                if set(baselines) != set(players):
+                    missing = sorted(set(players) - set(baselines))
+                    extra = sorted(set(baselines) - set(players))
+                    raise ReplayParityError(
+                        f"rating baseline coverage mismatch; missing={missing}, extra={extra}"
+                    )
+                records = self._transaction_history(cur)
+        return _compute_deletion_preview(player_name, players, baselines, records)
+
+    def delete_player(
+        self,
+        player_name: str,
+        *,
+        actor_subject: str,
+        reason: str,
+        request_id: str,
+        expected_state_hash: str,
+    ) -> dict[str, object]:
+        player_name = player_name.strip().lower()
+
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
+                cur.execute(
+                    """
+                    SELECT player_name, deleted_match_count, deleted_match_ids
+                    FROM player_events
+                    WHERE request_id = %s
+                    """,
+                    (request_id,),
+                )
+                existing_event = cur.fetchone()
+                if existing_event:
+                    if str(existing_event[0]) != player_name:
+                        raise LifecycleConflict(
+                            "request ID was already used for another player deletion"
+                        )
+                    raw_ids = existing_event[2]
+                    if isinstance(raw_ids, str):
+                        deleted_ids = [str(mid) for mid in json.loads(raw_ids)]
+                    else:
+                        deleted_ids = [str(mid) for mid in (raw_ids or [])]
+                    return {
+                        "player": player_name,
+                        "display_name": capwords(player_name),
+                        "deleted_match_count": int(existing_event[1]),
+                        "deleted_match_ids": deleted_ids,
+                        "idempotent": True,
+                    }
+
+                current_players = self._transaction_ratings(cur)
+                if player_name not in current_players:
+                    raise KeyError(player_name)
+
+                self._assert_transaction_replay_parity(cur)
+
+                baselines = self._transaction_baselines(cur)
+                ordered_records = self._transaction_history(cur)
+                actual_hash = _deletion_state_hash(
+                    player_name, current_players, baselines, ordered_records
+                )
+                if expected_state_hash != actual_hash:
+                    raise LifecycleConflict("player deletion preview is stale; refresh and retry")
+
+                deleted_match_ids = [
+                    str(record["id"])
+                    for record in ordered_records
+                    if _record_involves_player(record, player_name)
+                ]
+                deleted_match_id_set = set(deleted_match_ids)
+                remaining_records = [
+                    record
+                    for record in ordered_records
+                    if str(record["id"]) not in deleted_match_id_set
+                ]
+                remaining_baselines = {
+                    name: rating for name, rating in baselines.items() if name != player_name
+                }
+                replayed_ratings, replayed_snapshots = replay_ratings_and_snapshots_from_records(
+                    remaining_records, remaining_baselines
+                )
+
+                if deleted_match_ids:
+                    cur.execute(
+                        "DELETE FROM match_events WHERE match_id = ANY(%s)",
+                        (deleted_match_ids,),
+                    )
+                    cur.execute(
+                        "DELETE FROM match_history WHERE id = ANY(%s)",
+                        (deleted_match_ids,),
+                    )
+
+                cur.execute(
+                    "DELETE FROM rating_baselines WHERE player_name = %s",
+                    (player_name,),
+                )
+                cur.execute(
+                    "DELETE FROM player_presence WHERE player_name = %s",
+                    (player_name,),
+                )
+                cur.execute("SELECT name FROM recent_players ORDER BY position")
+                remaining_recent = [
+                    str(row[0]) for row in cur.fetchall() if str(row[0]) != player_name
+                ]
+                cur.execute("DELETE FROM recent_players")
+                for index, name in enumerate(remaining_recent, start=1):
+                    cur.execute(
+                        "INSERT INTO recent_players (position, name) VALUES (%s, %s)",
+                        (index, name),
+                    )
+                cur.execute("DELETE FROM players WHERE name = %s", (player_name,))
+
+                self._write_transaction_ratings(cur, replayed_ratings)
+
+                remaining_by_id = {str(record["id"]): record for record in remaining_records}
+                for match_id, snapshot in replayed_snapshots.items():
+                    updated_payload = dict(remaining_by_id[match_id])
+                    updated_payload["players"] = snapshot
+                    cur.execute(
+                        """
+                        UPDATE match_history
+                        SET players_payload = %s::jsonb,
+                            record_payload = %s::jsonb
+                        WHERE id = %s
+                        """,
+                        (
+                            json.dumps(snapshot),
+                            json.dumps(updated_payload),
+                            match_id,
+                        ),
+                    )
+
+                cur.execute(
+                    """
+                    INSERT INTO player_events (
+                        id, player_name, event_type, actor_subject, reason,
+                        request_id, deleted_match_count, deleted_match_ids
+                    )
+                    VALUES (%s, %s, 'delete', %s, %s, %s, %s, %s::jsonb)
+                    """,
+                    (
+                        uuid4().hex,
+                        player_name,
+                        actor_subject,
+                        reason,
+                        request_id,
+                        len(deleted_match_ids),
+                        json.dumps(deleted_match_ids),
+                    ),
+                )
+
+            conn.commit()
+
+        return {
+            "player": player_name,
+            "display_name": capwords(player_name),
+            "deleted_match_count": len(deleted_match_ids),
+            "deleted_match_ids": deleted_match_ids,
             "idempotent": False,
         }
 
