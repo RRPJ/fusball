@@ -28,6 +28,7 @@
       leaderboardFilter: 'all',
       leaderboardSystem: 'trueskill',
       leaderboardItems: [],
+      leaderboardItemsSystem: 'trueskill',
       playerStats: null,
       playerStatsScope: null,
       playerStatsSystem: null,
@@ -445,8 +446,9 @@
       leaderboardSection.classList.add('active');
       const cached = readCachedLeaderboard(state.leaderboardSystem);
       state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
-      if (cached.items.length) {
+      if (cached.items.length || state.leaderboardItemsSystem !== state.leaderboardSystem) {
         state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = state.leaderboardSystem;
         renderLeaderboard(cached.items);
       }
       renderOfflineBanner();
@@ -1239,11 +1241,19 @@
         const cached = readCachedLeaderboard(system);
         state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
         state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = system;
         renderLeaderboard(cached.items);
         renderOfflineBanner();
         renderLeaderboardFreshness();
         renderLiveStatus();
         return;
+      }
+
+      state.leaderboardItems = [];
+      state.leaderboardItemsSystem = null;
+      const body = document.getElementById('leaderboardBody');
+      if (body) {
+        body.innerHTML = "<tr><td colspan='3'>Loading standings...</td></tr>";
       }
 
       refreshLeaderboard().catch(() => undefined);
@@ -1319,7 +1329,9 @@
           state.playerStats = data;
           state.playerStatsScope = requestScope;
           state.playerStatsSystem = requestSystem;
-          renderLeaderboard(state.leaderboardItems);
+          if (state.leaderboardItemsSystem === requestSystem) {
+            renderLeaderboard(state.leaderboardItems);
+          }
           return data;
         });
     }
@@ -1766,6 +1778,7 @@
         const cached = readCachedLeaderboard(requestSystem);
         state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
         state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = requestSystem;
         renderLeaderboard(cached.items);
         renderLeaderboardFreshness();
         renderLiveStatus();
@@ -1797,6 +1810,7 @@
       }
       const items = payload.items || [];
       state.leaderboardSource = 'live';
+      state.leaderboardItemsSystem = requestSystem;
       renderLeaderboard(items);
       cacheLeaderboard(items, requestSystem);
       renderLeaderboardFreshness();

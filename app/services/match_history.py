@@ -11,15 +11,15 @@ from uuid import uuid4
 import trueskill
 
 from services.domain_models import (
-    VALID_RATING_SYSTEMS,
     EloRating,
     MatchRecord,
     PlayerName,
     PlayerRating,
     RatingPayload,
     RatingSystem,
+    validate_rating_system,
 )
-from services.elo import elo_total, replay_elo_from_records, replay_elo_history
+from services.elo import EloHistoryEntry, elo_total, replay_elo_from_records, replay_elo_history
 from services.match_service import calculate_rating_update
 
 HISTORY_DB_NAME = "match_history"
@@ -155,6 +155,26 @@ def _display_team_order(team: Sequence[str]) -> list[str]:
     return names
 
 
+def _build_recent_match(
+    record: Mapping[str, object],
+    player: str,
+    own_team: list[str],
+    opp_team: list[str],
+    on_team1: bool,
+    delta: dict[str, int | float],
+) -> dict:
+    winner_team = [name.lower() for name in record.get("winner", [])]
+    return {
+        "timestamp": record.get("timestamp", ""),
+        "won": player in winner_team,
+        "team": _display_team_order(own_team),
+        "opponents": _display_team_order(opp_team),
+        "score_for": int(record.get("score1", 0) if on_team1 else record.get("score2", 0)),
+        "score_against": int(record.get("score2", 0) if on_team1 else record.get("score1", 0)),
+        "delta": delta,
+    }
+
+
 def _recent_matches_from_records(records: Sequence[dict], player: str, limit: int) -> list[dict]:
     recent_matches: list[dict] = []
     for record in reversed(list(records)):
@@ -170,18 +190,14 @@ def _recent_matches_from_records(records: Sequence[dict], player: str, limit: in
 
         before = entry.get("before", {})
         after = entry.get("after", {})
-        winner_team = [name.lower() for name in record.get("winner", [])]
         recent_matches.append(
-            {
-                "timestamp": record.get("timestamp", ""),
-                "won": player in winner_team,
-                "team": _display_team_order(own_team),
-                "opponents": _display_team_order(opp_team),
-                "score_for": int(record.get("score1", 0) if on_team1 else record.get("score2", 0)),
-                "score_against": int(
-                    record.get("score2", 0) if on_team1 else record.get("score1", 0)
-                ),
-                "delta": {
+            _build_recent_match(
+                record,
+                player,
+                own_team,
+                opp_team,
+                on_team1,
+                {
                     "offense": round(
                         float(after.get("offense_mu", 0.0)) - float(before.get("offense_mu", 0.0)),
                         2,
@@ -191,7 +207,7 @@ def _recent_matches_from_records(records: Sequence[dict], player: str, limit: in
                         2,
                     ),
                 },
-            }
+            )
         )
         if len(recent_matches) >= limit:
             break
@@ -271,11 +287,6 @@ def _partner_and_opponent_summaries(
     return best_partner, toughest_opponent
 
 
-def _validate_rating_system(system: str) -> None:
-    if system not in VALID_RATING_SYSTEMS:
-        raise ValueError(f"unsupported rating system: {system}")
-
-
 def _record_match_key(record: Mapping[str, object]) -> tuple[object, ...]:
     record_id = record.get("id")
     if record_id:
@@ -293,54 +304,47 @@ def _record_match_key(record: Mapping[str, object]) -> tuple[object, ...]:
 def _scoped_elo_entries(
     all_records: Sequence[dict],
     scoped_records: Sequence[dict],
-) -> tuple[
-    dict[str, EloRating],
-    list[tuple[Mapping[str, object], dict[str, tuple[EloRating, EloRating]]]],
-]:
+) -> tuple[dict[str, EloRating], list[EloHistoryEntry]]:
     final_elo, all_history = replay_elo_history(all_records)
     active_scoped = [
         record for record in scoped_records if record.get("status", "active") == "active"
     ]
-    scoped_entries: list[tuple[Mapping[str, object], dict[str, tuple[EloRating, EloRating]]]] = []
+    scoped_entries: list[EloHistoryEntry] = []
     scoped_idx = 0
-    for record, snapshots in all_history:
+    for entry in all_history:
         if scoped_idx >= len(active_scoped):
             break
-        if _record_match_key(record) == _record_match_key(active_scoped[scoped_idx]):
-            scoped_entries.append((record, snapshots))
+        if _record_match_key(entry.record) == _record_match_key(active_scoped[scoped_idx]):
+            scoped_entries.append(entry)
             scoped_idx += 1
     return final_elo, scoped_entries
 
 
 def _recent_elo_matches_from_entries(
-    scoped_entries: Sequence[tuple[Mapping[str, object], dict[str, tuple[EloRating, EloRating]]]],
+    scoped_entries: Sequence[EloHistoryEntry],
     player: str,
     limit: int,
 ) -> list[dict]:
     recent_matches: list[dict] = []
-    for record, snapshots in reversed(list(scoped_entries)):
-        lineup = _pair_lineup_context(record, player)
-        if lineup is None or player not in snapshots:
+    for entry in reversed(list(scoped_entries)):
+        lineup = _pair_lineup_context(entry.record, player)
+        if lineup is None or player not in entry.snapshots:
             continue
 
         own_team, opp_team, on_team1 = lineup
-        before_elo, after_elo = snapshots[player]
-        winner_team = [name.lower() for name in record.get("winner", [])]
+        snapshot = entry.snapshots[player]
         recent_matches.append(
-            {
-                "timestamp": record.get("timestamp", ""),
-                "won": player in winner_team,
-                "team": _display_team_order(own_team),
-                "opponents": _display_team_order(opp_team),
-                "score_for": int(record.get("score1", 0) if on_team1 else record.get("score2", 0)),
-                "score_against": int(
-                    record.get("score2", 0) if on_team1 else record.get("score1", 0)
-                ),
-                "delta": {
-                    "offense": int(round(after_elo[0] - before_elo[0])),
-                    "defense": int(round(after_elo[1] - before_elo[1])),
+            _build_recent_match(
+                entry.record,
+                player,
+                own_team,
+                opp_team,
+                on_team1,
+                {
+                    "offense": int(round(snapshot.after[0] - snapshot.before[0])),
+                    "defense": int(round(snapshot.after[1] - snapshot.before[1])),
                 },
-            }
+            )
         )
         if len(recent_matches) >= limit:
             break
@@ -356,22 +360,22 @@ def query_player_profile_from_records(
     recent_limit: int = 5,
     system: RatingSystem = "trueskill",
 ) -> dict[str, object]:
-    _validate_rating_system(system)
+    validate_rating_system(system)
     player = player.lower()
     recent_limit = max(1, recent_limit)
 
-    stats = query_player_stats_from_records(all_records, scoped_records, system=system)
-    player_stats = stats.get(player)
     best_partner, toughest_opponent = _partner_and_opponent_summaries(scoped_records, player)
 
     if system == "elo":
-        _, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
+        final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
+        stats = _elo_stats_from_entries(final_elo, scoped_entries)
         latest_matches = _recent_elo_matches_from_entries(scoped_entries, player, recent_limit)
         trend = {
             "offense": int(sum(int(match["delta"].get("offense", 0)) for match in latest_matches)),
             "defense": int(sum(int(match["delta"].get("defense", 0)) for match in latest_matches)),
         }
     else:
+        stats = query_player_stats_from_records(all_records, scoped_records, system="trueskill")
         latest_matches = _recent_matches_from_records(scoped_records, player, recent_limit)
         trend = {
             "offense": round(
@@ -381,6 +385,8 @@ def query_player_profile_from_records(
                 sum(float(match["delta"].get("defense", 0.0)) for match in latest_matches), 2
             ),
         }
+
+    player_stats = stats.get(player)
 
     return {
         "player": player,
@@ -399,72 +405,24 @@ def query_player_profile_from_records(
     }
 
 
-def query_player_stats_from_records(
-    all_records: Sequence[dict],
-    scoped_records: Sequence[dict],
+def _aggregate_player_stats(
+    scoped_records: Sequence[Mapping[str, object]],
+    latest_level_after: Mapping[str, float],
+    scope_baseline_level: Mapping[str, float],
     *,
-    system: RatingSystem = "trueskill",
+    round_whole_improved: bool,
 ) -> dict[str, dict]:
-    _validate_rating_system(system)
     player_matches: dict[str, list[dict]] = {}
-    latest_level_after: dict[str, float] = {}
-    scope_baseline_level: dict[str, float] = {}
-
-    if system == "elo":
-        final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
-        latest_level_after = {name: elo_total(rating) for name, rating in final_elo.items()}
-        for record, snapshots in scoped_entries:
-            winner_team = [n.lower() for n in record.get("winner", [])]
-            all_names = [n.lower() for n in record.get("team1", []) + record.get("team2", [])]
-            for name in all_names:
-                player_matches.setdefault(name, []).append(
-                    {
-                        "won": name in winner_team,
-                        "timestamp": record.get("timestamp", ""),
-                    }
-                )
-                if name not in scope_baseline_level and name in snapshots:
-                    before_elo, _ = snapshots[name]
-                    scope_baseline_level[name] = elo_total(before_elo)
-    else:
-        for record in all_records:
-            winner_team = [n.lower() for n in record.get("winner", [])]
-            all_names = [n.lower() for n in record.get("team1", []) + record.get("team2", [])]
-            entries = {e["name"].lower(): e for e in record.get("players", [])}
-
-            for name in all_names:
-                entry = entries.get(name, {})
-                after = entry.get("after", {})
-                level = _level_from_rating_dict(after)
-                player_matches.setdefault(name, []).append(
-                    {
-                        "won": name in winner_team,
-                        "timestamp": record.get("timestamp", ""),
-                        "level_after": round(level, 2),
-                    }
-                )
-                latest_level_after[name] = level
-
-        player_matches = {}
-        for record in scoped_records:
-            winner_team = [n.lower() for n in record.get("winner", [])]
-            all_names = [n.lower() for n in record.get("team1", []) + record.get("team2", [])]
-
-            for name in all_names:
-                player_matches.setdefault(name, []).append(
-                    {
-                        "won": name in winner_team,
-                        "timestamp": record.get("timestamp", ""),
-                    }
-                )
-
-        for record in scoped_records:
-            entries = {e["name"].lower(): e for e in record.get("players", [])}
-            for name, entry in entries.items():
-                if name in scope_baseline_level:
-                    continue
-                before = entry.get("before", {})
-                scope_baseline_level[name] = _level_from_rating_dict(before)
+    for record in scoped_records:
+        winner_team = [n.lower() for n in record.get("winner", [])]
+        all_names = [n.lower() for n in record.get("team1", []) + record.get("team2", [])]
+        for name in all_names:
+            player_matches.setdefault(name, []).append(
+                {
+                    "won": name in winner_team,
+                    "timestamp": record.get("timestamp", ""),
+                }
+            )
 
     result: dict[str, dict] = {}
     for name, matches in player_matches.items():
@@ -476,7 +434,7 @@ def query_player_stats_from_records(
                 streak += 1
             else:
                 break
-        if system == "elo":
+        if round_whole_improved:
             improved: int | float = 0
             if scope_baseline_level and name in scope_baseline_level:
                 improved = int(
@@ -499,6 +457,60 @@ def query_player_stats_from_records(
             "last_match": last_match,
         }
     return result
+
+
+def _elo_stats_from_entries(
+    final_elo: Mapping[str, EloRating],
+    scoped_entries: Sequence[EloHistoryEntry],
+) -> dict[str, dict]:
+    latest_level_after = {name: elo_total(rating) for name, rating in final_elo.items()}
+    scope_baseline_level: dict[str, float] = {}
+    for entry in scoped_entries:
+        for name, snapshot in entry.snapshots.items():
+            if name not in scope_baseline_level:
+                scope_baseline_level[name] = elo_total(snapshot.before)
+    return _aggregate_player_stats(
+        [entry.record for entry in scoped_entries],
+        latest_level_after,
+        scope_baseline_level,
+        round_whole_improved=True,
+    )
+
+
+def query_player_stats_from_records(
+    all_records: Sequence[dict],
+    scoped_records: Sequence[dict],
+    *,
+    system: RatingSystem = "trueskill",
+) -> dict[str, dict]:
+    validate_rating_system(system)
+    if system == "elo":
+        final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
+        return _elo_stats_from_entries(final_elo, scoped_entries)
+
+    latest_level_after: dict[str, float] = {}
+    scope_baseline_level: dict[str, float] = {}
+
+    for record in all_records:
+        all_names = [n.lower() for n in record.get("team1", []) + record.get("team2", [])]
+        entries = {e["name"].lower(): e for e in record.get("players", [])}
+        for name in all_names:
+            entry = entries.get(name, {})
+            latest_level_after[name] = _level_from_rating_dict(entry.get("after", {}))
+
+    for record in scoped_records:
+        entries = {e["name"].lower(): e for e in record.get("players", [])}
+        for name, entry in entries.items():
+            if name in scope_baseline_level:
+                continue
+            scope_baseline_level[name] = _level_from_rating_dict(entry.get("before", {}))
+
+    return _aggregate_player_stats(
+        scoped_records,
+        latest_level_after,
+        scope_baseline_level,
+        round_whole_improved=False,
+    )
 
 
 def query_rating_snapshots_from_records(
@@ -748,7 +760,7 @@ def query_player_stats(
     """Return aggregate stats per player and scope-aware improved delta."""
     if scope not in {"all", "this_quarter", "this_month", "this_week"}:
         raise ValueError(f"unsupported scope: {scope}")
-    _validate_rating_system(system)
+    validate_rating_system(system)
 
     all_records = _all_records(db_dir)
     scoped_records = records_in_scope(all_records, scope)
@@ -765,7 +777,7 @@ def query_player_profile(
 ) -> dict[str, object]:
     if scope not in {"all", "this_quarter", "this_month", "this_week"}:
         raise ValueError(f"unsupported scope: {scope}")
-    _validate_rating_system(system)
+    validate_rating_system(system)
 
     all_records = _all_records(db_dir)
     scoped_records = records_in_scope(all_records, scope)

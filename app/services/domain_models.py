@@ -14,6 +14,11 @@ RatingSystem = Literal["trueskill", "elo"]
 VALID_RATING_SYSTEMS = frozenset({"trueskill", "elo"})
 
 
+def validate_rating_system(system: str) -> None:
+    if system not in VALID_RATING_SYSTEMS:
+        raise ValueError(f"unsupported rating system: {system}")
+
+
 class RatingPayload(TypedDict):
     offense_mu: float
     offense_sigma: float

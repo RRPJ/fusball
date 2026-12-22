@@ -64,14 +64,16 @@ other reads, and all writes keep their previous authorization. In legacy and
 hybrid configurations without read protection, other reads were already
 anonymous.
 
-The page stores the last successful selection in browser local storage. A
-snapshot saved before canonical identifiers were added is not reused; a
-successful refresh creates a new snapshot. A network or service failure
-displays that exact metric and period as stale,
-disables alternative selections, and requires a connection for profiles. A
-service failure also displays an error; without a snapshot the leaderboard is
-explicitly unavailable. Retry or reconnect to refresh. Cached profiles are
-never displayed. The strict-mode phone link opens `/login?next=/phone`;
+The page stores the last successful selection per **Rating system** in browser
+local storage without mixing TrueSkill and Elo snapshots. A snapshot saved
+before canonical identifiers were added is not reused; a successful refresh
+creates a new snapshot. A network or service failure displays the saved
+snapshot for the active rating system (including its exact metric, period, and
+rating system) as stale, disables alternative selections, and requires a
+connection for profiles. A service failure also displays an error; without a
+snapshot for the active rating system the leaderboard is explicitly
+unavailable. Retry or reconnect to refresh. Cached profiles are never
+displayed. The strict-mode phone link opens `/login?next=/phone`;
 compatibility modes link to `/phone`.
 
 ## Authentication

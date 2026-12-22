@@ -176,6 +176,12 @@ window.addEventListener('load', async () => {
     assert(!byId('leaderboardBody').textContent.includes(newName), 'offline Elo snapshot mixed TrueSkill data');
     byId('systemTrueSkillBtn').click();
     assert(byId('leaderboardBody').textContent.includes(newName), 'offline TrueSkill snapshot lost');
+    // Dropping the Elo cache entry and switching to Elo offline must not leak TrueSkill rows.
+    const rawSnapshot = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot') || '{}');
+    if (rawSnapshot.bySystem) delete rawSnapshot.bySystem.elo;
+    localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(rawSnapshot));
+    byId('systemEloBtn').click();
+    assert(byId('leaderboardBody').textContent.includes('No players found.'), 'missing Elo snapshot leaked TrueSkill rows');
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;

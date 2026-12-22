@@ -37,7 +37,12 @@
       let existing = {};
       try {
         const parsed = JSON.parse(localStorage.getItem(cacheKey));
-        if (parsed && parsed.bySystem && typeof parsed.bySystem === 'object') existing = parsed.bySystem;
+        if (parsed && parsed.bySystem && typeof parsed.bySystem === 'object') {
+          existing = parsed.bySystem;
+        } else if (parsed && typeof parsed === 'object') {
+          const legacy = {...parsed, system: parsed.system || 'trueskill'};
+          if (isValidSnapshot(legacy)) existing[legacy.system] = legacy;
+        }
       } catch (_) { /* Ignore malformed prior data. */ }
       localStorage.setItem(cacheKey, JSON.stringify({bySystem: {...existing, [data.system]: data}}));
     } catch (_) { /* Storage is optional. */ }

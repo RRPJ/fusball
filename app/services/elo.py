@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import math
-from typing import Mapping, Sequence
+from typing import Mapping, NamedTuple, Sequence
+
+from services.domain_models import EloRating
 
 ELO_INITIAL_RATING = 1500.0
 ELO_K_FACTOR = 32.0
 
-EloRating = tuple[float, float]
+
+class EloSnapshot(NamedTuple):
+    before: EloRating
+    after: EloRating
+
+
+class EloHistoryEntry(NamedTuple):
+    record: Mapping[str, object]
+    snapshots: dict[str, EloSnapshot]
 
 
 def default_elo_rating() -> EloRating:
@@ -76,12 +86,10 @@ def calculate_elo_update(
 
 def replay_elo_history(
     records: Sequence[Mapping[str, object]],
-) -> tuple[
-    dict[str, EloRating], list[tuple[Mapping[str, object], dict[str, tuple[EloRating, EloRating]]]]
-]:
+) -> tuple[dict[str, EloRating], list[EloHistoryEntry]]:
     """Replay active records and return final ratings plus per-match before/after Elo pairs."""
     ratings: dict[str, EloRating] = {}
-    history: list[tuple[Mapping[str, object], dict[str, tuple[EloRating, EloRating]]]] = []
+    history: list[EloHistoryEntry] = []
 
     for record in records:
         if record.get("status", "active") != "active":
@@ -106,8 +114,8 @@ def replay_elo_history(
         for name in participants:
             ratings[name] = updated[name]
 
-        snapshots = {name: (before[name], ratings[name]) for name in participants}
-        history.append((record, snapshots))
+        snapshots = {name: EloSnapshot(before[name], ratings[name]) for name in participants}
+        history.append(EloHistoryEntry(record, snapshots))
 
     return ratings, history
 

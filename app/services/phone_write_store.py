@@ -12,13 +12,13 @@ from uuid import uuid4
 import trueskill
 
 from services.domain_models import (
-    VALID_RATING_SYSTEMS,
     EloRating,
     MatchLifecycleResult,
     MatchRecord,
     MatchWriteResult,
     PlayerRating,
     RatingSystem,
+    validate_rating_system,
 )
 from services.elo import replay_elo_from_records
 from services.match_history import (
@@ -99,8 +99,7 @@ class ShelveWriteStore(BaseWriteStore):
     def leaderboard_ratings(
         self, scope: str, system: RatingSystem = "trueskill"
     ) -> dict[str, PlayerRating] | dict[str, EloRating]:
-        if system not in VALID_RATING_SYSTEMS:
-            raise ValueError(f"unsupported rating system: {system}")
+        validate_rating_system(system)
         if system == "elo":
             return replay_scope_elo_ratings(self.db_dir, scope)
         if scope == "all":
@@ -484,8 +483,7 @@ class NeonWriteStore(BaseWriteStore):
     def leaderboard_ratings(
         self, scope: str, system: RatingSystem = "trueskill"
     ) -> dict[str, PlayerRating] | dict[str, EloRating]:
-        if system not in VALID_RATING_SYSTEMS:
-            raise ValueError(f"unsupported rating system: {system}")
+        validate_rating_system(system)
         if system == "elo":
             return replay_elo_from_records(self._records_for_scope(scope))
         if scope == "all":
@@ -679,8 +677,7 @@ class NeonWriteStore(BaseWriteStore):
     ) -> dict[str, dict]:
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             raise ValueError(f"unsupported scope: {scope}")
-        if system not in VALID_RATING_SYSTEMS:
-            raise ValueError(f"unsupported rating system: {system}")
+        validate_rating_system(system)
 
         all_records = self._history_records()
         scoped_records = records_in_scope(all_records, scope)
@@ -695,8 +692,7 @@ class NeonWriteStore(BaseWriteStore):
     ) -> dict[str, object]:
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             raise ValueError(f"unsupported scope: {scope}")
-        if system not in VALID_RATING_SYSTEMS:
-            raise ValueError(f"unsupported rating system: {system}")
+        validate_rating_system(system)
         all_records = self._history_records()
         scoped_records = records_in_scope(all_records, scope)
         return query_player_profile_from_records(
