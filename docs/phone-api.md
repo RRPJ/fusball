@@ -37,8 +37,8 @@ authorization boundary; API routes enforce access server-side.
 
 The public page uses `GET /api/public/leaderboard`, `GET /api/public/stats`,
 and `GET /api/public/player/<name>/profile`. They accept the same `scope`,
-`limit`, and `recent_limit` parameters as their corresponding existing read
-endpoints, with the same ordering, limits, and error responses. Stats exposes
+`system`, `limit`, and `recent_limit` parameters as their corresponding
+existing read endpoints, with the same ordering, limits, and error responses. Stats exposes
 only win rate, streak, improved, and recent form. The leaderboard and profile
 responses allowlist public presentation fields and omit internal rating means
 and uncertainties. Public leaderboard rows include `player_id`, the canonical
@@ -64,14 +64,16 @@ other reads, and all writes keep their previous authorization. In legacy and
 hybrid configurations without read protection, other reads were already
 anonymous.
 
-The page stores the last successful selection in browser local storage. A
-snapshot saved before canonical identifiers were added is not reused; a
-successful refresh creates a new snapshot. A network or service failure
-displays that exact metric and period as stale,
-disables alternative selections, and requires a connection for profiles. A
-service failure also displays an error; without a snapshot the leaderboard is
-explicitly unavailable. Retry or reconnect to refresh. Cached profiles are
-never displayed. The strict-mode phone link opens `/login?next=/phone`;
+The page stores the last successful selection per **Rating system** in browser
+local storage without mixing TrueSkill and Elo snapshots. A snapshot saved
+before canonical identifiers were added is not reused; a successful refresh
+creates a new snapshot. A network or service failure displays the saved
+snapshot for the active rating system (including its exact metric, period, and
+rating system) as stale, disables alternative selections, and requires a
+connection for profiles. A service failure also displays an error; without a
+snapshot for the active rating system the leaderboard is explicitly
+unavailable. Retry or reconnect to refresh. Cached profiles are never
+displayed. The strict-mode phone link opens `/login?next=/phone`;
 compatibility modes link to `/phone`.
 
 ## Authentication
@@ -190,10 +192,17 @@ Query parameters:
 
 - `limit`: clamped to `1`-`200`; default `50`
 - `scope`: `all`, `this_quarter`, `this_month`, or `this_week`
+- `system`: `trueskill` (default) or `elo`
 
 Returns `count` and `items`. Each item includes position, display name, rank,
-level, and offense/defense values. Level is the average of exposed offense and
-defense TrueSkill levels. Invalid scope returns `400`.
+level, and offense/defense values. For `system=trueskill`, `level` is the
+average of exposed offense and defense TrueSkill levels and rows include
+`offense_mu`, `offense_sigma`, `defense_mu`, and `defense_sigma`. For
+`system=elo`, ratings are computed by replaying active match history from
+`1500` within the selected scope (omitting players with zero active matches in
+scope), `level`, `offense_level`, and `defense_level` are whole-number
+integers, and TrueSkill-only `*_mu`/`*_sigma` fields are omitted. Invalid
+`scope` or `system` returns `400`.
 
 ### `GET /api/players`
 
@@ -235,20 +244,31 @@ offense-first internally.
 
 ### `GET /api/stats`
 
-Optional `scope`: `all`, `this_quarter`, `this_month`, or `this_week`.
-Invalid scope returns `400`.
+Query parameters:
+
+- `scope`: `all` (default), `this_quarter`, `this_month`, or `this_week`
+- `system`: `trueskill` (default) or `elo`
+
+Invalid `scope` or `system` returns `400`. Under `system=elo`, `improved`
+reports the rounded whole-number net all-time Total Elo change during the
+selected period.
 
 ### `GET /api/player/<name>/profile`
 
 Query parameters:
 
-- `scope`: `all`, `this_quarter`, `this_month`, or `this_week`
+- `scope`: `all` (default), `this_quarter`, `this_month`, or `this_week`
+- `system`: `trueskill` (default) or `elo`
 - `recent_limit`: clamped to `1`-`10`; default `5`
+
+Invalid `scope` or `system` returns `400`. Under `system=elo`, `recent_matches`
+deltas and `trend` report rounded whole-number all-time Elo deltas for matches
+in the selected scope (`0` for the unplayed role in doubles).
 
 ### `GET /api/player/<name>/history`
 
-Query parameter `n` is clamped to `1`-`50`; default `10`. Returns rating
-snapshots for the normalized player name.
+Query parameter `n` is clamped to `1`-`50`; default `10`. Returns raw
+TrueSkill rating snapshots for the normalized player name.
 
 Normal history-derived reads exclude voided matches.
 

@@ -203,6 +203,9 @@ class PhoneBrowserTests(unittest.TestCase):
         response = create_app(operator_token="test-token").test_client().get("/phone")
         self.assertIn(b"Matchday Gazette", response.data)
         self.assertIn(b"Record a match", response.data)
+        self.assertIn(b"Rating system", response.data)
+        self.assertIn(b"systemTrueSkillBtn", response.data)
+        self.assertIn(b"systemEloBtn", response.data)
 
     def test_phone_stylesheet_url_changes_when_styles_change(self) -> None:
         original_read = Path.read_bytes

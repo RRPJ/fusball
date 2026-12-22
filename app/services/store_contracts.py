@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from services.domain_models import MatchLifecycleResult, MatchWriteResult, PlayerRating
+from services.domain_models import (
+    EloRating,
+    MatchLifecycleResult,
+    MatchWriteResult,
+    PlayerRating,
+    RatingSystem,
+)
 
 
 class LifecycleConflict(ValueError):
@@ -34,7 +40,11 @@ class PlayerRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def leaderboard_ratings(self, scope: str) -> dict[str, PlayerRating]:
+    def leaderboard_ratings(
+        self,
+        scope: str,
+        system: RatingSystem = "trueskill",
+    ) -> dict[str, PlayerRating] | dict[str, EloRating]:
         raise NotImplementedError
 
     def missing_players(self, names: Sequence[str]) -> list[str]:
@@ -64,7 +74,11 @@ class HistoryRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def query_player_stats(self, scope: str = "all") -> dict[str, dict]:
+    def query_player_stats(
+        self,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+    ) -> dict[str, dict]:
         raise NotImplementedError
 
     @abstractmethod
@@ -73,6 +87,7 @@ class HistoryRepository(ABC):
         player: str,
         scope: str = "all",
         recent_limit: int = 5,
+        system: RatingSystem = "trueskill",
     ) -> dict[str, object]:
         raise NotImplementedError
 

@@ -26,9 +26,12 @@
       activeSlot: 'red_offense',
       leaderboardSort: 'total',
       leaderboardFilter: 'all',
+      leaderboardSystem: 'trueskill',
       leaderboardItems: [],
+      leaderboardItemsSystem: 'trueskill',
       playerStats: null,
       playerStatsScope: null,
+      playerStatsSystem: null,
       expandedPlayer: null,
       h2hOpen: false,
       isSubmitting: false,
@@ -361,15 +364,31 @@
       node.className = 'status' + (type ? ' ' + type : '');
     }
 
-    function cacheLeaderboard(items) {
+    function cacheLeaderboard(items, system = state.leaderboardSystem) {
       try {
-        const payload = {
+        const entry = {
           items: items || [],
           cachedAt: new Date().toISOString(),
           scope: state.leaderboardFilter,
+          system,
         };
-        localStorage.setItem(LEADERBOARD_CACHE_STORAGE_KEY, JSON.stringify(payload));
-        state.leaderboardCacheAt = Date.parse(payload.cachedAt);
+        let existing = {};
+        try {
+          const parsed = JSON.parse(localStorage.getItem(LEADERBOARD_CACHE_STORAGE_KEY));
+          if (parsed && parsed.bySystem && typeof parsed.bySystem === 'object') {
+            existing = parsed.bySystem;
+          } else if (parsed && Array.isArray(parsed.items)) {
+            const legacySystem = parsed.system || 'trueskill';
+            existing[legacySystem] = { ...parsed, system: legacySystem };
+          }
+        } catch {
+          // Ignore malformed legacy cache data.
+        }
+        localStorage.setItem(
+          LEADERBOARD_CACHE_STORAGE_KEY,
+          JSON.stringify({ bySystem: { ...existing, [system]: entry } }),
+        );
+        state.leaderboardCacheAt = Date.parse(entry.cachedAt);
       } catch {
         // Ignore storage failures on private mode/storage-restricted browsers.
       }
@@ -378,24 +397,42 @@
       renderLiveStatus();
     }
 
-    function readCachedLeaderboard() {
+    function readCachedLeaderboard(system = state.leaderboardSystem) {
+      const empty = { items: [], cachedAt: null, scope: null, system };
       try {
         const raw = localStorage.getItem(LEADERBOARD_CACHE_STORAGE_KEY);
-        if (!raw) return { items: [], cachedAt: null, scope: null };
+        if (!raw) return empty;
         const parsed = JSON.parse(raw);
+        if (parsed && parsed.bySystem && typeof parsed.bySystem === 'object') {
+          const entry = parsed.bySystem[system];
+          if (entry && Array.isArray(entry.items)) {
+            return {
+              items: entry.items,
+              cachedAt: entry.cachedAt || null,
+              scope: entry.scope || null,
+              system,
+            };
+          }
+          return empty;
+        }
         if (Array.isArray(parsed)) {
-          return { items: parsed, cachedAt: null, scope: null };
+          return system === 'trueskill'
+            ? { items: parsed, cachedAt: null, scope: null, system: 'trueskill' }
+            : empty;
         }
         if (parsed && Array.isArray(parsed.items)) {
+          const entrySystem = parsed.system || 'trueskill';
+          if (entrySystem !== system) return empty;
           return {
             items: parsed.items,
             cachedAt: parsed.cachedAt || null,
             scope: parsed.scope || null,
+            system: entrySystem,
           };
         }
-        return { items: [], cachedAt: null, scope: null };
+        return empty;
       } catch {
-        return { items: [], cachedAt: null, scope: null };
+        return empty;
       }
     }
 
@@ -407,12 +444,11 @@
       abortInFlightGets();
       document.body.classList.add('offline');
       leaderboardSection.classList.add('active');
-      const cached = readCachedLeaderboard();
-      if (cached.cachedAt) {
-        state.leaderboardCacheAt = Date.parse(cached.cachedAt);
-      }
-      if (cached.items.length) {
+      const cached = readCachedLeaderboard(state.leaderboardSystem);
+      state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
+      if (cached.items.length || state.leaderboardItemsSystem !== state.leaderboardSystem) {
         state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = state.leaderboardSystem;
         renderLeaderboard(cached.items);
       }
       renderOfflineBanner();
@@ -1156,11 +1192,18 @@
       return Number(row.level || 0);
     }
 
+    function formatLeaderboardRating(value, activeSystem = state.leaderboardSystem) {
+      if (activeSystem === 'elo') {
+        return String(Math.round(Number(value || 0)));
+      }
+      return String(value);
+    }
+
     function leaderboardMetric(row) {
       const s = state.playerStats;
       const k = leaderboardPlayerKey(row);
-      if (state.leaderboardSort === 'offense') return String(row.offense_level);
-      if (state.leaderboardSort === 'defense') return String(row.defense_level);
+      if (state.leaderboardSort === 'offense') return formatLeaderboardRating(row.offense_level);
+      if (state.leaderboardSort === 'defense') return formatLeaderboardRating(row.defense_level);
       if (state.leaderboardSort === 'form') {
         if (!s || !s[k]) return '\u2014';
         const f = s[k].recent_form_5;
@@ -1169,14 +1212,55 @@
       if (state.leaderboardSort === 'streak') return s && s[k] ? String(s[k].streak) : '\u2014';
       if (state.leaderboardSort === 'improved') {
         if (!s || !s[k]) return '\u2014';
-        const v = s[k].improved;
-        return `<span class='${v >= 0 ? "delta-pos" : "delta-neg"}'>${v >= 0 ? '+' : ''}${v}</span>`;
+        const raw = s[k].improved;
+        const v = state.leaderboardSystem === 'elo' ? Math.round(Number(raw || 0)) : raw;
+        return `<span class='${Number(v) >= 0 ? "delta-pos" : "delta-neg"}'>${Number(v) >= 0 ? '+' : ''}${v}</span>`;
       }
-      return String(row.level);
+      return formatLeaderboardRating(row.level);
     }
 
     function applyLeaderboardFilter(items) {
       return items;
+    }
+
+    function setLeaderboardSystem(system) {
+      state.leaderboardSystem = system;
+      state.playerStats = null;
+      state.playerStatsScope = null;
+      state.playerStatsSystem = null;
+      state.expandedPlayer = null;
+      [['systemTrueSkillBtn', 'trueskill'], ['systemEloBtn', 'elo']].forEach(([id, value]) => {
+        const button = document.getElementById(id);
+        if (!button) return;
+        const selected = system === value;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+
+      if (state.offline) {
+        const cached = readCachedLeaderboard(system);
+        state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
+        state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = system;
+        renderLeaderboard(cached.items);
+        renderOfflineBanner();
+        renderLeaderboardFreshness();
+        renderLiveStatus();
+        return;
+      }
+
+      state.leaderboardItems = [];
+      state.leaderboardItemsSystem = null;
+      const body = document.getElementById('leaderboardBody');
+      if (body) {
+        body.innerHTML = "<tr><td colspan='3'>Loading standings...</td></tr>";
+      }
+
+      refreshLeaderboard().catch(() => undefined);
+      const needsStats = ['form', 'streak', 'improved'].includes(state.leaderboardSort);
+      if (needsStats) {
+        fetchLeaderboardStats().catch(() => undefined);
+      }
     }
 
     function setLeaderboardSort(mode) {
@@ -1202,7 +1286,14 @@
           : '';
       }
       const statsNeeded = ['form','streak','improved'].includes(mode);
-      if (statsNeeded && (!state.playerStats || state.playerStatsScope !== state.leaderboardFilter)) {
+      if (
+        statsNeeded &&
+        (
+          !state.playerStats ||
+          state.playerStatsScope !== state.leaderboardFilter ||
+          state.playerStatsSystem !== state.leaderboardSystem
+        )
+      ) {
         fetchLeaderboardStats().catch(() => undefined);
       } else {
         renderLeaderboard(state.leaderboardItems);
@@ -1212,11 +1303,15 @@
     function fetchLeaderboardStats() {
       const requestVersion = state.statsRequestVersion + 1;
       const requestScope = state.leaderboardFilter;
+      const requestSystem = state.leaderboardSystem;
       state.statsRequestVersion = requestVersion;
-      return apiFetch('/api/stats?scope=' + encodeURIComponent(state.leaderboardFilter), {
-        trackKey: 'stats',
-        trackLabel: 'leaderboard stats',
-      })
+      return apiFetch(
+        '/api/stats?scope=' + encodeURIComponent(requestScope) + '&system=' + encodeURIComponent(requestSystem),
+        {
+          trackKey: 'stats',
+          trackLabel: 'leaderboard stats',
+        },
+      )
         .then(r => {
           if (!r.ok) {
             throw new Error('Could not load leaderboard stats.');
@@ -1224,12 +1319,19 @@
           return r.json();
         })
         .then(data => {
-          if (requestVersion !== state.statsRequestVersion || requestScope !== state.leaderboardFilter) {
+          if (
+            requestVersion !== state.statsRequestVersion ||
+            requestScope !== state.leaderboardFilter ||
+            requestSystem !== state.leaderboardSystem
+          ) {
             return data;
           }
           state.playerStats = data;
           state.playerStatsScope = requestScope;
-          renderLeaderboard(state.leaderboardItems);
+          state.playerStatsSystem = requestSystem;
+          if (state.leaderboardItemsSystem === requestSystem) {
+            renderLeaderboard(state.leaderboardItems);
+          }
           return data;
         });
     }
@@ -1238,6 +1340,7 @@
       state.leaderboardFilter = f;
       state.playerStats = null;
       state.playerStatsScope = null;
+      state.playerStatsSystem = null;
       document.getElementById('filterAllBtn').classList.toggle('active', f === 'all');
       document.getElementById('filterThisQuarterBtn').classList.toggle('active', f === 'this_quarter');
       document.getElementById('filterThisMonthBtn').classList.toggle('active', f === 'this_month');
@@ -1293,7 +1396,7 @@
         button.addEventListener('click', () => togglePlayerHistory(tr, playerKey));
         const sub = document.createElement('div');
         sub.className = 'sub';
-        sub.textContent = `Off\u00a0${row.offense_level} \u00b7 Def\u00a0${row.defense_level}`;
+        sub.textContent = `Off\u00a0${formatLeaderboardRating(row.offense_level)} \u00b7 Def\u00a0${formatLeaderboardRating(row.defense_level)}`;
         player.append(button, sub);
         const metric = document.createElement('td');
         metric.innerHTML = leaderboardMetric(row);
@@ -1302,10 +1405,10 @@
       });
     }
 
-    function formatSignedDelta(value) {
+    function formatSignedDelta(value, activeSystem = state.leaderboardSystem) {
       const numeric = Number(value || 0);
-      const fixed = numeric.toFixed(1);
-      return `<span class='${numeric >= 0 ? 'delta-pos' : 'delta-neg'}'>${numeric >= 0 ? '+' : ''}${fixed}</span>`;
+      const formatted = activeSystem === 'elo' ? String(Math.round(numeric)) : numeric.toFixed(1);
+      return `<span class='${numeric >= 0 ? 'delta-pos' : 'delta-neg'}'>${numeric >= 0 ? '+' : ''}${formatted}</span>`;
     }
 
     function recentFormText(form) {
@@ -1327,7 +1430,7 @@
         `</div>`;
     }
 
-    function renderRecentMatches(matches) {
+    function renderRecentMatches(matches, activeSystem = state.leaderboardSystem) {
       if (!matches || matches.length === 0) {
         return `<div class='kv'>No matches recorded yet.</div>`;
       }
@@ -1338,12 +1441,12 @@
         return `<div class='recent-match'>` +
           `<div class='kv'>${result} ${date} <strong>${match.score_for}-${match.score_against}</strong></div>` +
           `<div class='sub'>${lineup}</div>` +
-          `<div class='kv'>Off ${formatSignedDelta(match.delta.offense)} Def ${formatSignedDelta(match.delta.defense)}</div>` +
+          `<div class='kv'>Off ${formatSignedDelta(match.delta.offense, activeSystem)} Def ${formatSignedDelta(match.delta.defense, activeSystem)}</div>` +
           `</div>`;
       }).join('');
     }
 
-    function renderPlayerProfile(data) {
+    function renderPlayerProfile(data, activeSystem = state.leaderboardSystem) {
       const summary = data.summary || {};
       const bestPartner = renderProfileOpponentCard('Best Partner', data.best_partner, '', data.player);
       const toughestOpponent = renderProfileOpponentCard('Toughest Opponent', data.toughest_opponent, 'Open H2H', data.player);
@@ -1362,12 +1465,12 @@
           toughestOpponent +
         `</div>` +
         `<div class='trend-row'>` +
-          `<div class='trend-pill'><div class='label'>Offense Trend</div><div class='value'>${formatSignedDelta((data.trend || {}).offense)}</div><div class='subvalue'>Recent matches</div></div>` +
-          `<div class='trend-pill'><div class='label'>Defense Trend</div><div class='value'>${formatSignedDelta((data.trend || {}).defense)}</div><div class='subvalue'>Recent matches</div></div>` +
+          `<div class='trend-pill'><div class='label'>Offense Trend</div><div class='value'>${formatSignedDelta((data.trend || {}).offense, activeSystem)}</div><div class='subvalue'>Recent matches</div></div>` +
+          `<div class='trend-pill'><div class='label'>Defense Trend</div><div class='value'>${formatSignedDelta((data.trend || {}).defense, activeSystem)}</div><div class='subvalue'>Recent matches</div></div>` +
         `</div>` +
         `<div>` +
           `<div style='font-size:0.75rem;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;'>Recent Matches</div>` +
-          renderRecentMatches(data.recent_matches || []) +
+          renderRecentMatches(data.recent_matches || [], activeSystem) +
         `</div>` +
         `<div class='profile-actions'>` +
           `<button class='btn small' type='button' onclick='setLeaderboardFilter(state.leaderboardFilter)'>Refresh Scope</button>` +
@@ -1401,6 +1504,7 @@
         return;
       }
       state.expandedPlayer = playerKey;
+      const requestSystem = state.leaderboardSystem;
       rowEl.querySelector('.profile-toggle').setAttribute('aria-expanded', 'true');
       const tr = document.createElement('tr');
       tr.className = 'expand-row';
@@ -1411,13 +1515,16 @@
       tr.appendChild(td);
       rowEl.after(tr);
       try {
-        const resp = await apiFetch(`/api/player/${encodeURIComponent(playerKey)}/profile?scope=${encodeURIComponent(state.leaderboardFilter)}&recent_limit=5`, {
-          trackKey: 'profile',
-          trackLabel: 'player profile',
-        });
+        const resp = await apiFetch(
+          `/api/player/${encodeURIComponent(playerKey)}/profile?scope=${encodeURIComponent(state.leaderboardFilter)}&system=${encodeURIComponent(requestSystem)}&recent_limit=5`,
+          {
+            trackKey: 'profile',
+            trackLabel: 'player profile',
+          },
+        );
         if (!resp.ok) { td.innerHTML = '<div class="kv">No profile available.</div>'; return; }
         const data = await resp.json();
-        td.innerHTML = renderPlayerProfile(data);
+        td.innerHTML = renderPlayerProfile(data, requestSystem);
       } catch { td.innerHTML = '<div class="kv">Could not load profile.</div>'; }
     }
 
@@ -1666,12 +1773,12 @@
     }
 
     async function refreshLeaderboard() {
+      const requestSystem = state.leaderboardSystem;
       if (state.offline) {
-        const cached = readCachedLeaderboard();
-        if (cached.cachedAt) {
-          state.leaderboardCacheAt = Date.parse(cached.cachedAt);
-        }
+        const cached = readCachedLeaderboard(requestSystem);
+        state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
         state.leaderboardSource = 'cache';
+        state.leaderboardItemsSystem = requestSystem;
         renderLeaderboard(cached.items);
         renderLeaderboardFreshness();
         renderLiveStatus();
@@ -1680,21 +1787,32 @@
       const requestVersion = state.leaderboardRequestVersion + 1;
       const requestScope = state.leaderboardFilter;
       state.leaderboardRequestVersion = requestVersion;
-      const response = await apiFetch('/api/leaderboard?limit=50&include_player_id=1&scope=' + encodeURIComponent(requestScope), {
-        trackKey: 'leaderboard',
-        trackLabel: 'leaderboard',
-      });
+      const response = await apiFetch(
+        '/api/leaderboard?limit=50&include_player_id=1&scope=' +
+          encodeURIComponent(requestScope) +
+          '&system=' +
+          encodeURIComponent(requestSystem),
+        {
+          trackKey: 'leaderboard',
+          trackLabel: 'leaderboard',
+        },
+      );
       if (!response.ok) {
         throw new Error('Could not refresh leaderboard.');
       }
       const payload = await response.json();
-      if (requestVersion !== state.leaderboardRequestVersion || requestScope !== state.leaderboardFilter) {
+      if (
+        requestVersion !== state.leaderboardRequestVersion ||
+        requestScope !== state.leaderboardFilter ||
+        requestSystem !== state.leaderboardSystem
+      ) {
         return;
       }
       const items = payload.items || [];
       state.leaderboardSource = 'live';
+      state.leaderboardItemsSystem = requestSystem;
       renderLeaderboard(items);
-      cacheLeaderboard(items);
+      cacheLeaderboard(items, requestSystem);
       renderLeaderboardFreshness();
       renderLiveStatus();
     }
@@ -2054,6 +2172,7 @@
       setAdminMatchesStatus(`Match ${action === 'void' ? 'voided' : 'restored'}.`, 'ok');
       state.playerStats = null;
       state.playerStatsScope = null;
+      state.playerStatsSystem = null;
       state.expandedPlayer = null;
       await Promise.all([
         loadAdminMatches(false),
@@ -2078,6 +2197,8 @@
     document.getElementById('autoBtn').addEventListener('click', () => autoBalanceLineup().catch((e) => setStatus(e.message, 'bad')));
     document.getElementById('undoBtn').addEventListener('click', undoLastPick);
     document.getElementById('clearBtn').addEventListener('click', clearSelection);
+    document.getElementById('systemTrueSkillBtn').addEventListener('click', () => setLeaderboardSystem('trueskill'));
+    document.getElementById('systemEloBtn').addEventListener('click', () => setLeaderboardSystem('elo'));
     document.getElementById('sortTotalBtn').addEventListener('click', () => setLeaderboardSort('total'));
     document.getElementById('sortAtkBtn').addEventListener('click', () => setLeaderboardSort('offense'));
     document.getElementById('sortDefBtn').addEventListener('click', () => setLeaderboardSort('defense'));

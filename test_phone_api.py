@@ -277,7 +277,8 @@ class PhoneApiTests(unittest.TestCase):
             self.assertIn("Loading player profile...", js)
             self.assertIn(
                 "/api/player/${encodeURIComponent(playerKey)}/profile?"
-                "scope=${encodeURIComponent(state.leaderboardFilter)}&recent_limit=5",
+                "scope=${encodeURIComponent(state.leaderboardFilter)}"
+                "&system=${encodeURIComponent(requestSystem)}&recent_limit=5",
                 js,
             )
             self.assertIn("Current teams H2H", js)
@@ -2017,6 +2018,122 @@ class C3AnalyticsApiTests(unittest.TestCase):
                 self.assertEqual(week_payload["alice"]["games"], 1)
                 self.assertEqual(week_payload["alice"]["streak"], 1)
                 self.assertEqual(week_payload["alice"]["recent_form_5"], "W")
+
+    def test_invalid_rating_system_returns_400_across_public_and_authenticated_routes(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            app = self._app_with_history(tmp_path)
+            client = app.test_client()
+
+            for endpoint in (
+                "/api/leaderboard?system=glicko",
+                "/api/public/leaderboard?system=glicko",
+                "/api/stats?system=glicko",
+                "/api/public/stats?system=glicko",
+                "/api/player/alice/profile?system=glicko",
+                "/api/public/player/alice/profile?system=glicko",
+            ):
+                with self.subTest(endpoint=endpoint):
+                    resp = client.get(endpoint)
+                    self.assertEqual(resp.status_code, 400)
+                    payload = resp.get_json()
+                    assert payload is not None
+                    self.assertIn("error", payload)
+
+    def test_rating_system_elo_and_trueskill_contracts_across_read_endpoints(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            now = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
+            local_now = now.astimezone()
+            start_week_local = (local_now - timedelta(days=local_now.weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            pre_scope_ts = (start_week_local - timedelta(days=10)).astimezone(timezone.utc)
+            in_scope_ts = (start_week_local + timedelta(hours=12)).astimezone(timezone.utc)
+
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                for name in ("alice", "bob", "carol", "dave", "unplayed"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+
+            self._write_history_record(tmp_path, pre_scope_ts, ["alice"], ["bob"], ["alice"], 5, 0)
+            self._write_history_record(
+                tmp_path,
+                in_scope_ts,
+                ["alice", "carol"],
+                ["bob", "dave"],
+                ["alice", "carol"],
+                5,
+                3,
+            )
+
+            with patch("services.match_history._current_utc", return_value=now):
+                app = create_app(db_dir=tmp_path, operator_token=self.operator_token)
+                client = app.test_client()
+
+                # Omitting system matches system=trueskill identically.
+                for base in (
+                    "/api/leaderboard",
+                    "/api/public/leaderboard",
+                    "/api/stats?scope=this_week",
+                    "/api/public/stats?scope=this_week",
+                    "/api/player/alice/profile?scope=this_week",
+                    "/api/public/player/alice/profile?scope=this_week",
+                ):
+                    sep = "&" if "?" in base else "?"
+                    default_resp = client.get(base)
+                    explicit_resp = client.get(f"{base}{sep}system=trueskill")
+                    self.assertEqual(default_resp.status_code, 200)
+                    self.assertEqual(explicit_resp.status_code, 200)
+                    self.assertEqual(default_resp.get_json(), explicit_resp.get_json())
+
+                # Authenticated Elo leaderboard omits TrueSkill fields and unplayed players.
+                auth_elo = client.get("/api/leaderboard?system=elo").get_json()
+                assert auth_elo is not None
+                self.assertEqual(
+                    {row["name"] for row in auth_elo["items"]},
+                    {"Alice", "Bob", "Carol", "Dave"},
+                )
+                for row in auth_elo["items"]:
+                    self.assertNotIn("player_id", row)
+                    self.assertNotIn("offense_mu", row)
+                    self.assertNotIn("defense_sigma", row)
+                    self.assertIs(type(row["level"]), int)
+
+                # Public Elo leaderboard includes player_id and replays from 1500 in scope.
+                week_elo = client.get(
+                    "/api/public/leaderboard?scope=this_week&system=elo"
+                ).get_json()
+                assert week_elo is not None
+                by_id = {row["player_id"]: row for row in week_elo["items"]}
+                # Only doubles 5-3 is in this_week -> alice (off) and carol (def) tie at 1509.
+                self.assertEqual(by_id["alice"]["level"], 1509)
+                self.assertEqual(by_id["carol"]["level"], 1509)
+                self.assertEqual(by_id["alice"]["rank"], "1-2")
+                self.assertEqual(by_id["carol"]["rank"], "1-2")
+
+                # Scoped stats improved and profile deltas/trend reflect all-time Elo progression
+                # (alice entered the week above 1500 from the pre-scope 5-0 win, so her gain is
+                # smaller than a fresh 1500-vs-1500 match).
+                week_stats = client.get("/api/stats?scope=this_week&system=elo").get_json()
+                pub_stats = client.get("/api/public/stats?scope=this_week&system=elo").get_json()
+                assert week_stats is not None and pub_stats is not None
+                self.assertEqual(week_stats["alice"]["improved"], pub_stats["alice"]["improved"])
+                self.assertIs(type(week_stats["alice"]["improved"]), int)
+                self.assertLess(week_stats["alice"]["improved"], 9)
+
+                for path in (
+                    "/api/player/alice/profile?scope=this_week&system=elo",
+                    "/api/public/player/alice/profile?scope=this_week&system=elo",
+                ):
+                    prof = client.get(path).get_json()
+                    assert prof is not None
+                    self.assertEqual(len(prof["recent_matches"]), 1)
+                    delta = prof["recent_matches"][0]["delta"]
+                    self.assertIs(type(delta["offense"]), int)
+                    self.assertEqual(delta["defense"], 0)
+                    self.assertEqual(prof["trend"], delta)
 
 
 if __name__ == "__main__":

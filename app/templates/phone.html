@@ -113,6 +113,11 @@
         <span class='gazette-heading-note'>Leaderboard</span>
       </div>
       <div id='leaderboardFreshness' class='muted' aria-live='polite'>Live standings refresh after successful submit and when you change filters.</div>
+      <div class='gazette-filter-label' id='systemLabel'>Rating system</div>
+      <div class='row filter-row' role='group' aria-labelledby='systemLabel'>
+        <button id='systemTrueSkillBtn' class='btn sort active' type='button' aria-pressed='true'>TrueSkill</button>
+        <button id='systemEloBtn' class='btn sort' type='button' aria-pressed='false'>Elo</button>
+      </div>
       <div class='gazette-filter-label' id='metricLabel'>Compare by</div>
       <div class='row sort-row' role='group' aria-labelledby='metricLabel'>
         <button id='sortTotalBtn' class='btn sort active' type='button' aria-pressed='true'>Total</button>

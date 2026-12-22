@@ -7,13 +7,49 @@ from string import capwords
 import trueskill
 from odds import playerLevel
 
-from services.player_store import rank_labels_by_name, ranked_players
+from services.domain_models import RatingSystem, validate_rating_system
+from services.elo import elo_total
+from services.player_store import rank_labels_by_name, rank_labels_for_levels, ranked_players
 from services.store_contracts import BaseWriteStore
 
 
 def load_leaderboard(
-    store: BaseWriteStore, limit: int = 50, scope: str = "all", *, include_player_id: bool = False
+    store: BaseWriteStore,
+    limit: int = 50,
+    scope: str = "all",
+    *,
+    include_player_id: bool = False,
+    system: RatingSystem = "trueskill",
 ) -> list[dict[str, object]]:
+    validate_rating_system(system)
+
+    if system == "elo":
+        elo_ratings = store.leaderboard_ratings(scope, system="elo")
+        if not elo_ratings:
+            return []
+
+        ranked_elo = sorted(
+            elo_ratings.items(),
+            key=lambda kv: (-elo_total(kv[1]), kv[0]),
+        )
+        labels = rank_labels_for_levels(
+            [(name, round(elo_total(rating))) for name, rating in ranked_elo]
+        )
+        rows: list[dict[str, object]] = []
+        for index, (name, rating) in enumerate(ranked_elo[:limit], start=1):
+            rows.append(
+                {
+                    "position": index,
+                    "name": capwords(name),
+                    **({"player_id": name} if include_player_id else {}),
+                    "rank": labels[name],
+                    "level": int(round(elo_total(rating))),
+                    "offense_level": int(round(rating[0])),
+                    "defense_level": int(round(rating[1])),
+                }
+            )
+        return rows
+
     ratings = store.leaderboard_ratings(scope)
     if not ratings:
         return []

@@ -380,6 +380,40 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
         second_events = items[second["match_id"]]["events"]
         self.assertEqual([event["event_type"] for event in second_events], ["submit"])
 
+    def test_elo_replay_excludes_voided_matches_and_omits_unplayed_players(self) -> None:
+        from services.leaderboard import load_leaderboard
+
+        store = NeonWriteStore(self.database_url)
+        store.add_player("unplayed")
+        submitted = store.submit_match(
+            ["alice"],
+            ["bob"],
+            5,
+            3,
+            source="test",
+            idempotency_key="elo-neon-1",
+        )
+
+        rows = load_leaderboard(store, scope="all", include_player_id=True, system="elo")
+        self.assertEqual([row["player_id"] for row in rows], ["alice", "bob"])
+        self.assertEqual(rows[0]["level"], 1518)
+        self.assertEqual(rows[1]["level"], 1482)
+
+        stats = store.query_player_stats(scope="this_week", system="elo")
+        self.assertEqual(stats["alice"]["improved"], 18)
+        profile = store.query_player_profile("alice", scope="all", system="elo")
+        self.assertEqual(profile["trend"], {"offense": 18, "defense": 18})
+
+        store.change_match_status(
+            submitted["match_id"],
+            "voided",
+            "user_admin",
+            "Void Elo test",
+            "elo-neon-void-1",
+            expected_version=1,
+        )
+        self.assertEqual(load_leaderboard(store, scope="all", system="elo"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

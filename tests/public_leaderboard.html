@@ -5,31 +5,49 @@
   <button data-metric="form"></button><button data-metric="streak"></button><button data-metric="improved"></button>
   <button data-scope="all"></button><button data-scope="this_quarter"></button>
   <button data-scope="this_month"></button><button data-scope="this_week"></button>
+  <button data-system="trueskill"></button><button data-system="elo"></button>
   <div id="metricHeader"></div><div id="hint"></div><div id="status"></div>
   <table><tbody id="leaderboardBody"></tbody></table>
   <script>
-    const items = [
-      {position: 1, name: 'John Smith', player_id: 'john smith', level: 10, offense_level: 10, defense_level: 10},
-      {position: 2, name: 'John Smith', player_id: 'john  smith', level: 9, offense_level: 9, defense_level: 9}
-    ];
-    const stats = {
-      'john smith': {streak: 1, win_rate: 0.2, recent_form_5: 'L', improved: 1},
-      'john  smith': {streak: 3, win_rate: 0.8, recent_form_5: 'WWW', improved: 3}
+    const itemsBySystem = {
+      trueskill: [
+        {position: 1, name: 'John Smith', player_id: 'john smith', level: 10.5, offense_level: 10.5, defense_level: 10.5},
+        {position: 2, name: 'John Smith', player_id: 'john  smith', level: 9.2, offense_level: 9.2, defense_level: 9.2}
+      ],
+      elo: [
+        {position: 1, name: 'John Smith', player_id: 'john smith', level: 1542, offense_level: 1560, defense_level: 1524},
+        {position: 2, name: 'John Smith', player_id: 'john  smith', level: 1480, offense_level: 1490, defense_level: 1470}
+      ]
+    };
+    const statsBySystem = {
+      trueskill: {
+        'john smith': {streak: 1, win_rate: 0.2, recent_form_5: 'L', improved: 1.5},
+        'john  smith': {streak: 3, win_rate: 0.8, recent_form_5: 'WWW', improved: 3}
+      },
+      elo: {
+        'john smith': {streak: 1, win_rate: 0.2, recent_form_5: 'L', improved: -12},
+        'john  smith': {streak: 3, win_rate: 0.8, recent_form_5: 'WWW', improved: 18}
+      }
     };
     let profileUrl = '', lastUrl = '', failure = false, empty = false;
     localStorage.removeItem('fusball_public_leaderboard_snapshot_v2');
     window.fetch = async url => {
       lastUrl = url;
       if (failure) return {ok: false, status: 503};
+      const params = new URLSearchParams(url.split('?')[1] || '');
+      const sys = params.get('system') || 'trueskill';
       let data;
-      if (url.startsWith('/api/public/leaderboard')) data = {items: empty ? [] : items};
-      else if (url.startsWith('/api/public/stats')) data = stats;
+      if (url.startsWith('/api/public/leaderboard')) data = {items: empty ? [] : (itemsBySystem[sys] || [])};
+      else if (url.startsWith('/api/public/stats')) data = statsBySystem[sys] || {};
       else {
         profileUrl = url;
         const player = decodeURIComponent(url.split('/')[4]);
-        data = {player, summary: {games: 3, wins: 3, streak: stats[player]?.streak},
+        const delta = sys === 'elo' ? {offense: 18, defense: -12} : {offense: 1.2, defense: -0.8};
+        const trend = sys === 'elo' ? {offense: 18, defense: -12} : {offense: 1.2, defense: -0.8};
+        data = {player, summary: {games: 3, wins: 3, streak: statsBySystem[sys][player]?.streak},
+          trend,
           recent_matches: [{won: true, timestamp: '2026-01-02', score_for: 10, score_against: 7,
-            team: [player], opponents: ['opponent'], delta: {offense: 1, defense: -1}}]};
+            team: [player], opponents: ['opponent'], delta}]};
       }
       return {ok: true, json: async () => data};
     };
@@ -41,8 +59,11 @@
       try {
         await wait();
         if (!document.getElementById('status').textContent.includes('Live leaderboard: Total, All time') ||
-            !document.querySelector('[data-metric="improved"]').disabled) throw new Error('initial live state');
-        for (const [choice, expected] of [['offense', '10'], ['defense', '10'], ['form', 'WWW']]) {
+            !document.querySelector('[data-metric="improved"]').disabled ||
+            document.querySelector('[data-system="trueskill"]').getAttribute('aria-pressed') !== 'true') {
+          throw new Error('initial live state');
+        }
+        for (const [choice, expected] of [['offense', '10.5'], ['defense', '10.5'], ['form', 'WWW']]) {
           document.querySelector(`[data-metric="${choice}"]`).click();
           await wait();
           if (document.querySelector('#leaderboardBody tr td:last-child').textContent !== expected) {
@@ -60,6 +81,38 @@
         document.querySelector('[data-metric="improved"]').click();
         await wait();
         if (document.querySelector('#leaderboardBody tr td:last-child').textContent !== '+3') throw new Error('incorrect improved metric');
+        // Switch to Elo: refreshes standings & stats, formats whole numbers, isolates offline snapshots.
+        document.querySelector('[data-system="elo"]').click();
+        await wait();
+        if (!lastUrl.includes('system=elo') ||
+            document.querySelector('[data-system="elo"]').getAttribute('aria-pressed') !== 'true' ||
+            document.querySelector('#leaderboardBody tr td:last-child').textContent !== '+18') {
+          throw new Error('incorrect elo improved metric');
+        }
+        document.querySelector('[data-metric="total"]').click();
+        await wait();
+        if (document.querySelector('#leaderboardBody tr td:last-child').textContent !== '1542') {
+          throw new Error('incorrect elo total metric');
+        }
+        document.querySelector('#leaderboardBody tr button').click();
+        await wait();
+        const eloProfileText = document.querySelector('.profile-panel')?.textContent || '';
+        if (!profileUrl.includes('system=elo') ||
+            !eloProfileText.includes('+18') || !eloProfileText.includes('-12') ||
+            eloProfileText.includes('+18.0') || eloProfileText.includes('-12.0')) {
+          throw new Error('incorrect elo profile formatting or system propagation');
+        }
+        // Offline in Elo preserves Elo snapshot without mixing TrueSkill data.
+        window.dispatchEvent(new Event('offline'));
+        if (document.querySelector('#leaderboardBody tr td:last-child').textContent !== '1542' ||
+            !document.querySelector('[data-system="trueskill"]').disabled) {
+          throw new Error('incorrect elo offline snapshot');
+        }
+        window.dispatchEvent(new Event('online'));
+        await wait();
+        // Switch back to TrueSkill and verify decimal profile delta formatting and existing flows.
+        document.querySelector('[data-system="trueskill"]').click();
+        await wait();
         document.querySelector('[data-scope="all"]').click();
         await wait();
         if (document.querySelector('[data-metric="total"]').getAttribute('aria-pressed') !== 'true' ||
@@ -79,7 +132,9 @@
         rows[0].querySelector('button').click();
         await wait();
         if (!profileUrl.includes('/john%20%20smith/profile') ||
+            !profileUrl.includes('system=trueskill') ||
             !document.querySelector('.profile-panel')?.textContent.includes('3 straight wins') ||
+            !document.querySelector('.profile-panel')?.textContent.includes('+1.2') ||
             !document.querySelector('.profile-panel')?.textContent.includes('10-7') ||
             !document.querySelector('.profile-panel')?.textContent.includes('opponent')) {
           throw new Error('incorrect player profile');

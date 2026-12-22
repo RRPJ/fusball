@@ -186,8 +186,15 @@ unreachable database, missing table, or incompatible migration state returns
 
 ## Ranking And Team Ordering
 
-TrueSkill tracks separate offense and defense ratings. Player level is the
-average of the exposed offense and defense levels.
+TrueSkill is the default **Rating system** and tracks separate offense and
+defense ratings. Player level is the average of the exposed offense and defense
+levels.
+
+**Elo** is available as an optional alternative **Rating system** (`system=elo`
+on leaderboard, stats, and player profile read endpoints). Elo ratings are
+computed by replaying ordered active match history from `1500.0` (with separate
+offense and defense slots and FiveThirtyEight margin-of-victory updates) rather
+than persisted to the store.
 
 Internal doubles arrays are offense-first:
 
@@ -207,6 +214,7 @@ that distinction.
 ## Core Services
 
 - `app/services/match_service.py`: odds, rating updates, lineup balancing
+- `app/services/elo.py`: pure positional margin-of-victory Elo calculation and active-history replay
 - `app/services/match_history.py`: history queries and deterministic replay
 - `app/services/match_log.py`: local text log
 - `app/services/phone_write_store.py`: Neon and shelve adapters
