@@ -90,7 +90,7 @@ database URLs, Clerk secrets, backup keys, or backup artifacts in the
 repository.
 
 Local shelve state (`playerdb*`, `recentplayers*`, `match_history*`,
-`match_events*`, `rating_baselines*`, and `logfile.log`) is compatibility
+`match_events*`, `player_events*`, `rating_baselines*`, and `logfile.log`) is compatibility
 data. Back it up before local persistence or migration work:
 
 ```powershell

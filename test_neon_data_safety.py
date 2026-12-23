@@ -96,6 +96,41 @@ class NeonDataSafetyTests(unittest.TestCase):
         )
         self.assertNotIn("secret", str(result))
 
+    def test_player_events_included_in_table_specs_restore_order_and_integrity(self) -> None:
+        self.assertIn("player_events", data_safety.TABLE_SPECS)
+        self.assertIn("player_events", data_safety.RESTORE_ORDER)
+        self.assertIn("deleted_match_ids", data_safety.JSON_COLUMNS.get("player_events", set()))
+
+        artifact = _empty_artifact()
+        artifact["tables"]["player_events"] = [
+            {
+                "id": "pe-1",
+                "player_name": "eve",
+                "event_type": "delete",
+                "actor_subject": "user_admin",
+                "reason": "Inactive player cleanup",
+                "request_id": "del-req-1",
+                "deleted_match_count": 2,
+                "deleted_match_ids": ["m1", "m2"],
+                "created_at": "2026-12-22T10:00:00+00:00",
+            }
+        ]
+        snapshot = {
+            "database": artifact["source"],
+            "migrations": artifact["schema"]["migrations"],
+            "tables": artifact["tables"],
+        }
+        report = integrity_report(snapshot)
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["table_counts"]["player_events"], 1)
+        self.assertTrue(report["checks"]["player_audit"]["ok"])
+
+        # Mismatched deleted_match_count fails player_audit check
+        artifact["tables"]["player_events"][0]["deleted_match_count"] = 5
+        bad_report = integrity_report(snapshot)
+        self.assertFalse(bad_report["ok"])
+        self.assertFalse(bad_report["checks"]["player_audit"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

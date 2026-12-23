@@ -97,7 +97,7 @@ Unknown or disabled users are not authorized.
 | --- | --- |
 | `reader` | Read endpoints |
 | `operator` | Reads plus presence, lineup, player, and match writes |
-| `admin` | Operator access plus match listing and void/restore |
+| `admin` | Operator access plus match listing, void/restore, and player deletion |
 
 `GET /api/auth/me` returns the resolved `subject`, `display_name`, and `role`.
 Admin routes require a managed `admin` actor even in `legacy` or `hybrid`
@@ -457,16 +457,86 @@ Responses:
 - `409`: stale version, already-in-target-state request, request-key conflict,
   replay-parity failure, or local lock contention
 
+## Admin Player Deletion
+
+These routes always require a managed actor with the `admin` role.
+
+### `GET /api/admin/players`
+
+Returns all players with `active_match_count`, `voided_match_count`,
+`total_match_count`, `last_match_at`, and current TrueSkill ratings/levels,
+sorted with zero-match and least-recently-played players first.
+
+### `GET /api/admin/players/<name>/deletion-preview`
+
+Read-only dry run for deleting `<name>`. Returns the counts of active and
+voided matches that would be deleted, the list of remaining `affected_players`
+with current vs. projected levels/ratings and deltas, and a concurrency token
+(`expected_state_hash`). Does not mutate store state. Returns `404` when the
+player does not exist.
+
+### `POST /api/admin/players/<name>/delete`
+
+Required header:
+
+```http
+Idempotency-Key: <unique request ID>
+```
+
+Body:
+
+```json
+{
+  "reason": "Inactive player cleanup",
+  "expected_state_hash": "<preview token>"
+}
+```
+
+`reason` must contain 3-500 characters after trimming, `expected_state_hash`
+must be a non-empty string issued by the deletion preview, and
+`Idempotency-Key` must be 1-128 characters.
+
+Hard deletion:
+
+1. checks `player_events` for idempotent replay of `Idempotency-Key` (replaying
+   the same key for the same player returns `200` with `idempotent: true` even
+   after removal; reusing the key for another player returns `409`),
+2. verifies deterministic replay parity and that `expected_state_hash` matches
+   current state,
+3. deletes all active and voided matches involving the player (and those
+   matches' `match_events`),
+4. removes the player from `players`, `rating_baselines`, `recent_players`,
+   and presence,
+5. replays all remaining active matches chronologically from remaining
+   baselines, updating materialized ratings and rewriting `before`/`after`
+   snapshots on remaining active matches while leaving unrelated voided matches
+   untouched, and
+6. appends an audit entry to `player_events`.
+
+Neon performs these steps atomically under the shared rating-replay advisory
+transaction lock. Local shelve acquires `phone_api_write.lock`, rolls back
+shelf and presence mutations on error, and leaves legacy `logfile.log`
+untouched. The deleted player's name is freed and can later be created again
+via `POST /api/players`.
+
+Responses:
+
+- `200`: player deleted, or an identical request key replayed
+- `400`: malformed body, reason, state hash, or idempotency key
+- `404`: player not found
+- `409`: stale `expected_state_hash`, request-key reuse for a different player,
+  replay-parity failure, or local lock contention
+
 ## Common Status Behavior
 
 | Status | Meaning |
 | --- | --- |
-| `200` | Successful read, presence/lineup operation, or admin correction |
+| `200` | Successful read, presence/lineup operation, admin correction, or player deletion |
 | `201` | Player created or match submitted/idempotently replayed |
 | `400` | Request validation failure; match-key reuse with another payload is also surfaced here |
 | `401` | Authentication missing/invalid for reads, strict Clerk writes, admin routes, or legacy token mode |
 | `403` | Authenticated managed role lacks permission, or writer PIN authorization fails |
-| `404` | Admin lifecycle match ID not found |
+| `404` | Admin lifecycle match ID or admin target player not found |
 | `409` | Duplicate player/submit, local writer contention, or lifecycle conflict |
 | `500` | Persistence operation failed |
 | `503` | Store/readiness unavailable, empty odds store, or legacy write auth is not configured |

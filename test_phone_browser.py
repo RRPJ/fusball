@@ -299,6 +299,225 @@ class PhoneBrowserTests(unittest.TestCase):
                 thread.join()
                 server.server_close()
 
+    def test_admin_player_deletion_in_browser(self) -> None:
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = (
+            str(edge)
+            if edge.is_file()
+            else shutil.which("chromium") or shutil.which("google-chrome")
+        )
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required")
+
+        class StubAuthenticator:
+            def authenticate(self, request):
+                role = request.headers.get("Authorization", "").removeprefix("Bearer ")
+                return AuthActor("user_admin", "Admin", "admin") if role == "admin" else None
+
+        with TemporaryDirectory(prefix=".phone-admin-players-test-", dir=ROOT) as directory:
+            db_dir = Path(directory)
+            store = ShelveWriteStore(db_dir)
+            for name in ("alice", "bob", "target", "idle"):
+                store.add_player(name)
+            store.set_presence("target", True)
+            store.submit_match(
+                ["alice"], ["target"], 5, 1, source="test", actor_subject="user_admin"
+            )
+            store.submit_match(["alice"], ["bob"], 5, 3, source="test", actor_subject="user_admin")
+            app = create_app(
+                db_dir=db_dir,
+                auth_mode="clerk",
+                authenticator=StubAuthenticator(),
+                write_store=store,
+            )
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = (ROOT / "tests" / "phone_admin_players.js").read_text(encoding="utf-8")
+                    html = (
+                        response.get_data(as_text=True)
+                        .replace(
+                            "<script>const AUTH_MODE",
+                            "<script>window.Clerk = { isSignedIn: true, session: { "
+                            "getToken: async () => 'admin' "
+                            "}, load: async () => {}, mountUserButton: () => {}, "
+                            "addListener: () => {} };</script><script>const AUTH_MODE",
+                        )
+                        .replace("</body>", f"<script>{script}</script></body>")
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    [
+                        browser,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--disable-extensions",
+                        f"--user-data-dir={db_dir / 'profile-admin'}",
+                        "--window-size=1200,900",
+                        "--virtual-time-budget=15000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{server.server_port}/phone",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    env={
+                        **os.environ,
+                        "TEMP": directory,
+                        "TMP": directory,
+                        "TMPDIR": directory,
+                    },
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
+                self.assertEqual(marker.group(1) if marker else "no result", "pass")
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_hybrid_sign_in_preserves_form_and_syncs_session_transitions_in_browser(self) -> None:
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = (
+            str(edge)
+            if edge.is_file()
+            else shutil.which("chromium") or shutil.which("google-chrome")
+        )
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required")
+
+        class StubAuthenticator:
+            def authenticate(self, request):
+                role = request.headers.get("Authorization", "").removeprefix("Bearer ")
+                return AuthActor("user_admin", "Admin", "admin") if role == "admin" else None
+
+        with TemporaryDirectory(prefix=".phone-hybrid-auth-test-", dir=ROOT) as directory:
+            db_dir = Path(directory)
+            store = ShelveWriteStore(db_dir)
+            store.add_player("alice")
+            store.add_player("bob")
+            app = create_app(
+                db_dir=db_dir,
+                auth_mode="hybrid",
+                authenticator=StubAuthenticator(),
+                write_store=store,
+            )
+
+            clerk_stub = (
+                "<script>"
+                "(function() {"
+                "  const listeners = [];"
+                "  const stub = {"
+                "    mountSignInCalls: 0,"
+                "    unmountSignInCalls: 0,"
+                "    mountUserButtonCalls: 0,"
+                "    unmountUserButtonCalls: 0,"
+                "    emit(payload) {"
+                "      window.Clerk.session = payload.session || null;"
+                "      window.Clerk.isSignedIn = Boolean(payload.session);"
+                "      for (const cb of listeners) cb({"
+                "        client: { updatedAt: Date.now() },"
+                "        session: window.Clerk.session,"
+                "        user: null,"
+                "      });"
+                "    },"
+                "  };"
+                "  window.__hybridClerkStub = stub;"
+                "  window.Clerk = {"
+                "    isSignedIn: false,"
+                "    session: null,"
+                "    load: async () => {},"
+                "    addListener: (cb) => {"
+                "      listeners.push(cb);"
+                "      cb({"
+                "        client: { updatedAt: Date.now() },"
+                "        session: window.Clerk.session,"
+                "        user: null,"
+                "      });"
+                "      return () => {};"
+                "    },"
+                "    mountSignIn: (node) => {"
+                "      stub.mountSignInCalls += 1;"
+                "      node.innerHTML = `<form data-portal='p${stub.mountSignInCalls}'>"
+                "<input id='hybridClerkPassword' type='password' /></form>`;"
+                "    },"
+                "    unmountSignIn: (node) => {"
+                "      stub.unmountSignInCalls += 1;"
+                "      node.replaceChildren();"
+                "    },"
+                "    mountUserButton: (node) => {"
+                "      stub.mountUserButtonCalls += 1;"
+                "      node.innerHTML = `<button type='button' "
+                "data-portal='u${stub.mountUserButtonCalls}'>User</button>`;"
+                "    },"
+                "    unmountUserButton: (node) => {"
+                "      stub.unmountUserButtonCalls += 1;"
+                "      node.replaceChildren();"
+                "    },"
+                "  };"
+                "})();"
+                "</script>"
+            )
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = (ROOT / "tests" / "phone_hybrid_auth.js").read_text(encoding="utf-8")
+                    html = (
+                        response.get_data(as_text=True)
+                        .replace("<script>const AUTH_MODE", f"{clerk_stub}<script>const AUTH_MODE")
+                        .replace("</body>", f"<script>{script}</script></body>")
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    [
+                        browser,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--disable-extensions",
+                        f"--user-data-dir={db_dir / 'profile-hybrid'}",
+                        "--window-size=1200,900",
+                        "--virtual-time-budget=15000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{server.server_port}/phone",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    env={
+                        **os.environ,
+                        "TEMP": directory,
+                        "TMP": directory,
+                        "TMPDIR": directory,
+                    },
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
+                self.assertEqual(marker.group(1) if marker else "no result", "pass")
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_health_readiness_reasons_in_browser(self) -> None:
         import shelve
 

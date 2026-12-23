@@ -87,11 +87,24 @@ environment together or restore an isolated known-good state. Local shelve
 mode is unaffected: presence there remains an in-process,
 per-server-lifetime set.
 
-Before void or restore, the persistence adapter compares every materialized
+## Player Events Migration (`0006_player_events.sql`)
+
+Migration `0006` adds an additive append-only `player_events` table
+(`id`, `player_name`, `event_type`, `actor_subject`, `reason`, `request_id`,
+`deleted_match_count`, `deleted_match_ids`, `created_at`) with a unique partial
+index on `request_id` (`WHERE request_id IS NOT NULL`) and an index on
+`(player_name, created_at, id)`. It intentionally has no foreign key to
+`players` so delete audit records persist after hard-deleting a player.
+`player_events` is included in Neon encrypted exports, guarded restores
+(`TABLE_SPECS` / `RESTORE_ORDER`), and `check_neon_integrity.py` checks.
+Do not drop the table as an application rollback; roll back deployment and
+database state together or restore an isolated known-good backup.
+
+Before void, restore, or player deletion, the persistence adapter compares every materialized
 rating component with deterministic replay from `rating_baselines` and active
-history. Missing baselines or any mismatch abort the correction. Neon then
+history. Missing baselines or any mismatch abort the operation. Neon then
 serializes rating-changing operations with a transaction advisory lock and
-commits lifecycle state, audit event, and rebuilt ratings together.
+commits state, audit event, and rebuilt ratings together.
 
 Do not bypass `change_match_status` with direct SQL updates.
 
@@ -121,7 +134,8 @@ The export contains:
 
 - applied migration versions and checksums;
 - players and exact offense/defense rating components;
-- rating baselines, matches, lifecycle state, and append-only match events;
+- rating baselines, matches, lifecycle state, append-only match events, and
+  append-only player events;
 - recent-player ordering, expiring hosted presence, and application users/roles;
 - per-table SHA-256 checksums and replay/audit integrity results.
 
@@ -255,7 +269,7 @@ data-shape assumptions:
    This script copies the repo's `app/playerdb*`, `app/recentplayers*`,
    `app/match_history*`, and `app/logfile.log` into
    `backups/<timestamp>/`.
-4. The script does not currently copy `match_events*` or
+4. The script does not currently copy `match_events*`, `player_events*`, or
    `rating_baselines*`. If those lifecycle shelves exist, copy them from the
    active data directory into protected storage as well.
 5. If the active directory is not `app/`, copy all equivalent artifacts from
@@ -285,6 +299,7 @@ Use this when data corruption or a failed migration is suspected.
    - `recentplayers*`
    - `match_history*` (if present)
    - `match_events*` (if present)
+   - `player_events*` (if present)
    - `rating_baselines*` (if present)
    - `logfile.log` (optional legacy audit restore)
 4. Start the local app and run smoke validation:

@@ -41,7 +41,7 @@ is restricted to a local path.
 | --- | --- |
 | `reader` | Leaderboard, player, history, profile, stats, presence, and odds reads |
 | `operator` | All reader permissions plus player creation, presence changes, lineup helpers, and match submission |
-| `admin` | All operator permissions plus match listing, void, and restore |
+| `admin` | All operator permissions plus match listing, void, restore, and player deletion |
 
 There is no role-administration API. Provisioning and role changes are
 controlled database operations. Only rows with `status='active'` authorize

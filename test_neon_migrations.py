@@ -56,6 +56,15 @@ class NeonMigrationTests(unittest.TestCase):
             self.assertEqual(lf_migration.checksum, crlf_migration.checksum)
             self.assertIn(lf_migration.checksum, crlf_migration.accepted_checksums)
 
+    def test_repo_migrations_include_ordered_player_events_migration(self) -> None:
+        migrations = discover_migrations()
+        versions = [migration.version for migration in migrations]
+        self.assertEqual(versions, ["0001", "0002", "0003", "0004", "0005", "0006"])
+        player_events_migration = migrations[-1]
+        self.assertEqual(player_events_migration.name, "player_events")
+        self.assertIn("CREATE TABLE IF NOT EXISTS player_events", player_events_migration.sql)
+        self.assertIn("ux_player_events_request_id", player_events_migration.sql)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ import trueskill
 
 from services.domain_models import (
     EloRating,
+    MatchPlayerPayload,
     MatchRecord,
     PlayerName,
     PlayerRating,
@@ -611,11 +612,11 @@ def records_in_scope(
     return filtered
 
 
-def replay_ratings_from_records(
+def replay_ratings_and_snapshots_from_records(
     records: Sequence[MatchRecord],
     initial_ratings: Mapping[str, PlayerRating] | None = None,
-) -> dict[str, PlayerRating]:
-    """Replay ordered match records from defaults or a supplied rating baseline."""
+) -> tuple[dict[str, PlayerRating], dict[str, list[MatchPlayerPayload]]]:
+    """Replay ordered active records and yield final ratings plus per-match snapshots."""
     active_players: set[str] = set()
     for record in records:
         if record.get("status", "active") != "active":
@@ -627,6 +628,7 @@ def replay_ratings_from_records(
     for name in sorted(active_players):
         ratings.setdefault(name, (trueskill.Rating(), trueskill.Rating()))
 
+    snapshots_by_match_id: dict[str, list[MatchPlayerPayload]] = {}
     for record in records:
         if record.get("status", "active") != "active":
             continue
@@ -634,15 +636,37 @@ def replay_ratings_from_records(
         team2 = [name.lower() for name in record.get("team2", [])]
         if not team1 or not team2:
             continue
-        if any(name not in ratings for name in team1 + team2):
+        ordered_players = team1 + team2
+        if any(name not in ratings for name in ordered_players):
             continue
 
+        before_ratings = {name: ratings[name] for name in ordered_players}
         score1 = int(record.get("score1", 0))
         score2 = int(record.get("score2", 0))
         updated = calculate_rating_update(ratings, team1, team2, score1, score2)
-        for name in team1 + team2:
+        for name in ordered_players:
             ratings[name] = updated[name]
 
+        match_id = record.get("id")
+        if match_id:
+            snapshots_by_match_id[str(match_id)] = [
+                {
+                    "name": name,
+                    "before": _rating_pair_dict(before_ratings[name]),
+                    "after": _rating_pair_dict(ratings[name]),
+                }
+                for name in ordered_players
+            ]
+
+    return ratings, snapshots_by_match_id
+
+
+def replay_ratings_from_records(
+    records: Sequence[MatchRecord],
+    initial_ratings: Mapping[str, PlayerRating] | None = None,
+) -> dict[str, PlayerRating]:
+    """Replay ordered match records from defaults or a supplied rating baseline."""
+    ratings, _ = replay_ratings_and_snapshots_from_records(records, initial_ratings)
     return ratings
 
 

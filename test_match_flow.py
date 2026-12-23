@@ -13,11 +13,15 @@ APP_DIR = ROOT / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from services.match_history import append_match_history, replay_scope_ratings  # noqa: E402
+from services.match_history import (  # noqa: E402
+    append_match_history,
+    replay_ratings_and_snapshots_from_records,
+    replay_scope_ratings,
+)
 from services.match_log import append_match_log  # noqa: E402
 from services.match_service import best_balanced_lineup, calculate_rating_update  # noqa: E402
 from services.phone_write_store import ShelveWriteStore  # noqa: E402
-from services.store_contracts import ReplayParityError  # noqa: E402
+from services.store_contracts import LifecycleConflict, ReplayParityError  # noqa: E402
 
 
 def _lineup_quality(players: dict[str, tuple], lineup: list[str]) -> float:
@@ -342,6 +346,398 @@ class MatchFlowTests(unittest.TestCase):
 
             with shelve.open(str(tmp_path / "match_history")) as history:
                 self.assertEqual(history[result["match_id"]]["status"], "active")
+
+    def test_replay_with_snapshots_rewrites_active_matches_and_skips_voided(self) -> None:
+        default = (trueskill.Rating(), trueskill.Rating())
+        baselines = {"alice": default, "bob": default, "carol": default, "dave": default}
+        records = [
+            {
+                "id": "m1",
+                "timestamp": "2026-01-01T12:00:00.000000Z",
+                "source": "test",
+                "team1": ["alice"],
+                "team2": ["bob"],
+                "winner": ["alice"],
+                "score1": 5,
+                "score2": 2,
+                "players": [],
+                "status": "active",
+            },
+            {
+                "id": "m2",
+                "timestamp": "2026-01-02T12:00:00.000000Z",
+                "source": "test",
+                "team1": ["carol"],
+                "team2": ["dave"],
+                "winner": ["carol"],
+                "score1": 5,
+                "score2": 1,
+                "players": [],
+                "status": "voided",
+            },
+            {
+                "id": "m3",
+                "timestamp": "2026-01-03T12:00:00.000000Z",
+                "source": "test",
+                "team1": ["alice", "carol"],
+                "team2": ["bob", "dave"],
+                "winner": ["bob", "dave"],
+                "score1": 3,
+                "score2": 5,
+                "players": [],
+                "status": "active",
+            },
+        ]
+
+        final_ratings, snapshots = replay_ratings_and_snapshots_from_records(records, baselines)
+
+        self.assertEqual(set(snapshots.keys()), {"m1", "m3"})
+        self.assertNotIn("m2", snapshots)
+
+        # m1 starts from baseline defaults for alice and bob
+        m1_by_name = {entry["name"]: entry for entry in snapshots["m1"]}
+        self.assertEqual([entry["name"] for entry in snapshots["m1"]], ["alice", "bob"])
+        self.assertAlmostEqual(m1_by_name["alice"]["before"]["offense_mu"], 25.0, places=10)
+        self.assertGreater(m1_by_name["alice"]["after"]["offense_mu"], 25.0)
+
+        # m3 starts from m1's after ratings for alice/bob and default baseline for carol/dave
+        # (because voided m2 did not alter carol/dave)
+        m3_by_name = {entry["name"]: entry for entry in snapshots["m3"]}
+        self.assertEqual(
+            [entry["name"] for entry in snapshots["m3"]],
+            ["alice", "carol", "bob", "dave"],
+        )
+        self.assertAlmostEqual(
+            m3_by_name["alice"]["before"]["offense_mu"],
+            m1_by_name["alice"]["after"]["offense_mu"],
+            places=10,
+        )
+        self.assertAlmostEqual(m3_by_name["carol"]["before"]["defense_mu"], 25.0, places=10)
+        # Doubles [offense, defense]: alice played offense, carol played defense
+        self.assertAlmostEqual(
+            m3_by_name["alice"]["before"]["defense_mu"],
+            m3_by_name["alice"]["after"]["defense_mu"],
+            places=10,
+        )
+        self.assertAlmostEqual(
+            m3_by_name["carol"]["before"]["offense_mu"],
+            m3_by_name["carol"]["after"]["offense_mu"],
+            places=10,
+        )
+        # Final ratings match m3 after snapshots
+        self.assertAlmostEqual(
+            final_ratings["alice"][0].mu,
+            m3_by_name["alice"]["after"]["offense_mu"],
+            places=10,
+        )
+        self.assertAlmostEqual(
+            final_ratings["carol"][1].mu,
+            m3_by_name["carol"]["after"]["defense_mu"],
+            places=10,
+        )
+
+    def test_shelve_list_admin_players_sorts_zero_match_and_least_recent_first(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            store = ShelveWriteStore(tmp_path)
+            for name in ("alice", "bob", "carol", "dave", "zoe"):
+                store.add_player(name)
+
+            # Match 1 (older): alice vs bob
+            m1 = store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+            # Match 2 (newer): bob vs carol
+            store.submit_match(["bob"], ["carol"], 5, 2, source="test")
+            # Void match 1 so alice has 0 active / 1 voided
+            store.change_match_status(
+                m1["match_id"], "voided", "user_admin", "Mistake", "void-m1", expected_version=1
+            )
+
+            items = store.list_admin_players()
+            names = [item["name"] for item in items]
+            # dave & zoe have 0 matches -> first alphabetically
+            # alice has 0 active / 1 voided -> next
+            # bob & carol both played m2 -> alphabetical
+            self.assertEqual(names, ["dave", "zoe", "alice", "bob", "carol"])
+
+            by_name = {item["name"]: item for item in items}
+            self.assertEqual(by_name["dave"]["total_match_count"], 0)
+            self.assertIsNone(by_name["dave"]["last_match_at"])
+            self.assertEqual(by_name["alice"]["active_match_count"], 0)
+            self.assertEqual(by_name["alice"]["voided_match_count"], 1)
+            self.assertEqual(by_name["alice"]["total_match_count"], 1)
+            self.assertEqual(by_name["bob"]["active_match_count"], 1)
+            self.assertEqual(by_name["bob"]["voided_match_count"], 1)
+            self.assertEqual(by_name["bob"]["total_match_count"], 2)
+
+    def test_shelve_preview_and_delete_zero_match_player_and_recreate(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            store = ShelveWriteStore(tmp_path)
+            store.add_player("alice")
+            store.add_player("idle")
+            store.set_presence("idle", True)
+
+            preview = store.preview_player_deletion("idle")
+            self.assertEqual(preview["player"], "idle")
+            self.assertEqual(preview["active_matches_to_delete"], 0)
+            self.assertEqual(preview["voided_matches_to_delete"], 0)
+            self.assertEqual(preview["total_matches_to_delete"], 0)
+            self.assertEqual(preview["affected_players"], [])
+            self.assertTrue(preview["expected_state_hash"])
+
+            result = store.delete_player(
+                "idle",
+                actor_subject="user_admin",
+                reason="Inactive test account",
+                request_id="del-idle-1",
+                expected_state_hash=str(preview["expected_state_hash"]),
+            )
+            self.assertEqual(result["player"], "idle")
+            self.assertEqual(result["deleted_match_count"], 0)
+            self.assertFalse(result["idempotent"])
+
+            self.assertNotIn("idle", store.list_player_keys())
+            self.assertNotIn("idle", store.list_active_presence())
+            with shelve.open(str(tmp_path / "rating_baselines")) as baselines:
+                self.assertNotIn("idle", baselines)
+            with shelve.open(str(tmp_path / "recentplayers")) as recent:
+                self.assertNotIn("idle", recent.get("names", []))
+            with shelve.open(str(tmp_path / "player_events")) as events:
+                self.assertEqual(len(events), 1)
+                event = next(iter(events.values()))
+                self.assertEqual(event["event_type"], "delete")
+                self.assertEqual(event["player_name"], "idle")
+                self.assertEqual(event["actor_subject"], "user_admin")
+                self.assertEqual(event["reason"], "Inactive test account")
+                self.assertEqual(event["request_id"], "del-idle-1")
+
+            # Idempotent replay succeeds even after player is gone
+            replay = store.delete_player(
+                "idle",
+                actor_subject="user_admin",
+                reason="Inactive test account",
+                request_id="del-idle-1",
+                expected_state_hash="any-stale-hash",
+            )
+            self.assertTrue(replay["idempotent"])
+            self.assertEqual(replay["deleted_match_count"], 0)
+
+            # Reusing key for a different player fails with LifecycleConflict
+            with self.assertRaises(LifecycleConflict):
+                store.delete_player(
+                    "alice",
+                    actor_subject="user_admin",
+                    reason="Wrong player reuse",
+                    request_id="del-idle-1",
+                    expected_state_hash="irrelevant",
+                )
+
+            # Freed name can be added again as a fresh player
+            recreated = store.add_player("idle")
+            self.assertTrue(recreated["ok"])
+            self.assertIn("idle", store.list_player_keys())
+
+    def test_shelve_delete_player_with_history_rewrites_active_snapshots_and_preserves_voided(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            store = ShelveWriteStore(tmp_path)
+            for name in ("alice", "bob", "carol", "target"):
+                store.add_player(name)
+            store.set_presence("target", True)
+
+            # m1 (active, involves target)
+            m1 = store.submit_match(["alice"], ["target"], 5, 1, source="test")
+            # m2 (voided, involves target)
+            m2 = store.submit_match(["bob"], ["target"], 5, 2, source="test")
+            store.change_match_status(
+                m2["match_id"], "voided", "user_admin", "Void target match", "v-m2", 1
+            )
+            # m3 (active, does NOT involve target; alice's rating depended on m1!)
+            m3 = store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+            # m4 (voided, unrelated to target)
+            m4 = store.submit_match(["bob"], ["carol"], 5, 4, source="test")
+            store.change_match_status(
+                m4["match_id"], "voided", "user_admin", "Void unrelated", "v-m4", 1
+            )
+            with shelve.open(str(tmp_path / "match_history")) as history:
+                m4_before_delete = dict(history[m4["match_id"]])
+            log_before = (tmp_path / "logfile.log").read_text(encoding="utf-8")
+
+            preview = store.preview_player_deletion("target")
+            self.assertEqual(preview["active_matches_to_delete"], 1)
+            self.assertEqual(preview["voided_matches_to_delete"], 1)
+            self.assertEqual(preview["total_matches_to_delete"], 2)
+            affected_names = {entry["name"] for entry in preview["affected_players"]}
+            self.assertIn("alice", affected_names)
+            self.assertIn("bob", affected_names)
+            self.assertNotIn("carol", affected_names)
+
+            # Preview must not mutate state
+            self.assertIn("target", store.list_player_keys())
+
+            result = store.delete_player(
+                "target",
+                actor_subject="user_admin",
+                reason="Left company",
+                request_id="del-target-1",
+                expected_state_hash=str(preview["expected_state_hash"]),
+            )
+            self.assertEqual(result["deleted_match_count"], 2)
+            self.assertEqual(
+                set(result["deleted_match_ids"]),
+                {m1["match_id"], m2["match_id"]},
+            )
+            self.assertFalse(result["idempotent"])
+
+            # Verify target and its matches/events are gone
+            self.assertNotIn("target", store.list_player_keys())
+            self.assertNotIn("target", store.list_active_presence())
+            with shelve.open(str(tmp_path / "match_history")) as history:
+                self.assertEqual(set(history.keys()), {m3["match_id"], m4["match_id"]})
+                # Unrelated voided match m4 is completely untouched
+                self.assertEqual(history[m4["match_id"]], m4_before_delete)
+                # Remaining active match m3 has rewritten snapshots from baseline
+                m3_after = history[m3["match_id"]]
+                m3_alice = {p["name"]: p for p in m3_after["players"]}["alice"]
+                self.assertAlmostEqual(m3_alice["before"]["offense_mu"], 25.0, places=10)
+
+            with shelve.open(str(tmp_path / "match_events")) as events:
+                event_match_ids = {ev["match_id"] for ev in events.values()}
+                self.assertNotIn(m1["match_id"], event_match_ids)
+                self.assertNotIn(m2["match_id"], event_match_ids)
+                self.assertIn(m3["match_id"], event_match_ids)
+                self.assertIn(m4["match_id"], event_match_ids)
+
+            # Materialized ratings match fresh replay of remaining active match m3
+            fresh_m3 = calculate_rating_update(
+                {
+                    "alice": (trueskill.Rating(), trueskill.Rating()),
+                    "bob": (trueskill.Rating(), trueskill.Rating()),
+                },
+                ["alice"],
+                ["bob"],
+                5,
+                3,
+            )
+            current_ratings = store.get_player_ratings(["alice", "bob", "carol"])
+            self.assertRatingPairAlmostEqual(current_ratings["alice"], fresh_m3["alice"])
+            self.assertRatingPairAlmostEqual(current_ratings["bob"], fresh_m3["bob"])
+            self.assertRatingPairAlmostEqual(
+                current_ratings["carol"],
+                (trueskill.Rating(), trueskill.Rating()),
+            )
+            # Legacy logfile.log is untouched
+            self.assertEqual((tmp_path / "logfile.log").read_text(encoding="utf-8"), log_before)
+
+    def test_shelve_delete_player_rejects_stale_hash_drift_and_rolls_back_on_error(self) -> None:
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            store = ShelveWriteStore(tmp_path)
+            for name in ("alice", "bob", "carol"):
+                store.add_player(name)
+            store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+
+            preview = store.preview_player_deletion("carol")
+            # Submit another match -> preview hash is now stale
+            store.submit_match(["alice"], ["bob"], 5, 2, source="test")
+            with self.assertRaises(LifecycleConflict):
+                store.delete_player(
+                    "carol",
+                    actor_subject="user_admin",
+                    reason="Stale test",
+                    request_id="del-stale",
+                    expected_state_hash=str(preview["expected_state_hash"]),
+                )
+            self.assertIn("carol", store.list_player_keys())
+
+            # Unknown player raises KeyError
+            with self.assertRaises(KeyError):
+                store.preview_player_deletion("nobody")
+            with self.assertRaises(KeyError):
+                store.delete_player(
+                    "nobody",
+                    actor_subject="user_admin",
+                    reason="Missing",
+                    request_id="del-missing",
+                    expected_state_hash="abc",
+                )
+
+            # Forced failure during deletion rolls back all state
+            fresh_preview = store.preview_player_deletion("bob")
+            store.set_presence("bob", True)
+            ratings_before = store.get_player_ratings(["alice", "bob", "carol"])
+            original_open = shelve.open
+
+            def fail_on_player_events(filename, *args, **kwargs):
+                if str(filename).endswith("player_events") and not getattr(
+                    fail_on_player_events, "allowed_first_read", False
+                ):
+                    fail_on_player_events.allowed_first_read = True
+                    return original_open(filename, *args, **kwargs)
+                if str(filename).endswith("player_events"):
+                    raise OSError("simulated disk failure")
+                return original_open(filename, *args, **kwargs)
+
+            # Pre-create player_events so first open is idempotency check and second is audit write
+            with shelve.open(str(tmp_path / "player_events")):
+                pass
+            with patch("services.phone_write_store.shelve.open", side_effect=fail_on_player_events):
+                with self.assertRaises(OSError):
+                    store.delete_player(
+                        "bob",
+                        actor_subject="user_admin",
+                        reason="Rollback test",
+                        request_id="del-fail",
+                        expected_state_hash=str(fresh_preview["expected_state_hash"]),
+                    )
+            self.assertIn("bob", store.list_player_keys())
+            self.assertIn("bob", store.list_active_presence())
+            ratings_after = store.get_player_ratings(["alice", "bob", "carol"])
+            for name in ("alice", "bob", "carol"):
+                self.assertRatingPairAlmostEqual(ratings_after[name], ratings_before[name])
+
+            # Rollback also cleans up newly created rating_baselines* when none existed beforehand
+            for baseline_file in tmp_path.glob("rating_baselines*"):
+                baseline_file.unlink()
+            for event_file in tmp_path.glob("player_events*"):
+                event_file.unlink()
+            no_baseline_preview = store.preview_player_deletion("carol")
+
+            def fail_on_new_player_events(filename, *args, **kwargs):
+                if str(filename).endswith("player_events"):
+                    raise OSError("simulated disk failure")
+                return original_open(filename, *args, **kwargs)
+
+            with patch(
+                "services.phone_write_store.shelve.open", side_effect=fail_on_new_player_events
+            ):
+                with self.assertRaises(OSError):
+                    store.delete_player(
+                        "carol",
+                        actor_subject="user_admin",
+                        reason="No-baseline rollback",
+                        request_id="del-fail-nobaseline",
+                        expected_state_hash=str(no_baseline_preview["expected_state_hash"]),
+                    )
+            self.assertEqual(list(tmp_path.glob("rating_baselines*")), [])
+            self.assertIn("carol", store.list_player_keys())
+
+            # Pre-existing drift aborts deletion with ReplayParityError
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                players["alice"] = (trueskill.Rating(mu=99, sigma=1), players["alice"][1])
+            with self.assertRaises(ReplayParityError):
+                store.delete_player(
+                    "carol",
+                    actor_subject="user_admin",
+                    reason="Blocked by drift",
+                    request_id="del-drift",
+                    expected_state_hash="any",
+                )
+            self.assertIn("carol", store.list_player_keys())
 
 
 def _ratings_match_for_test(left: tuple, right: tuple) -> bool:

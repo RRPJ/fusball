@@ -51,6 +51,14 @@ class PlayerRepository(ABC):
         known = set(self.list_player_keys())
         return [name for name in names if name not in known]
 
+    @abstractmethod
+    def list_admin_players(self) -> list[dict[str, object]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def preview_player_deletion(self, player_name: str) -> dict[str, object]:
+        raise NotImplementedError
+
 
 class HistoryRepository(ABC):
     @abstractmethod
@@ -126,6 +134,18 @@ class MatchWriter(ABC):
         request_id: str,
         expected_version: int | None = None,
     ) -> MatchLifecycleResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    def delete_player(
+        self,
+        player_name: str,
+        *,
+        actor_subject: str,
+        reason: str,
+        request_id: str,
+        expected_state_hash: str,
+    ) -> dict[str, object]:
         raise NotImplementedError
 
 
