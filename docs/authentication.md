@@ -1,10 +1,11 @@
 # Authentication And Authorization
 
-## Production Contract
+## Hosted Contract (Preview And Production)
 
-Hosted production uses strict Clerk authentication:
+Both hosted Preview and Production use strict Clerk authentication:
 
-- Vercel runs with `FUSBALL_AUTH_MODE=clerk`.
+- Vercel Preview and Production both run with `FUSBALL_AUTH_MODE=clerk` and the
+  dedicated `/login` sign-in flow.
 - Clerk verifies the individual session and immutable provider subject.
 - Neon `app_users` rows determine whether that subject is active and which
   application role it has.
@@ -52,16 +53,36 @@ access. `display_name` is informational; authorization always uses the Clerk
 Set these separately for Vercel Preview and Production:
 
 - `DATABASE_URL`: the matching Neon database
-- `FUSBALL_AUTH_MODE=clerk`: set explicitly; the code default is `legacy`
+- `FUSBALL_AUTH_MODE=clerk`: set explicitly in both Preview and Production; the
+  code default is `legacy`
 - `CLERK_SECRET_KEY`: backend verification key
 - `CLERK_PUBLISHABLE_KEY`: browser integration key
-- `CLERK_AUTHORIZED_PARTIES`: comma-separated exact frontend origins
+- `CLERK_AUTHORIZED_PARTIES`: comma-separated exact frontend origins. Mandatory
+  in Production and local Clerk runs; optional in Vercel Preview when relying
+  on automatic `VERCEL_ENV=preview` origin resolution (set it in Preview only
+  if you also allow additional stable preview origins).
 - `CLERK_FRONTEND_API_URL`: optional compatibility fallback used when the
   frontend origin cannot be derived from the publishable key
 
-Production must use production credentials and the production origin. Preview
-must use an isolated Neon branch/project and Clerk configuration that accepts
-the exact preview origin. Never put a production Neon URL into Vercel Preview.
+### Authorized-Party Origin Resolution
+
+- **Vercel Preview (`VERCEL_ENV=preview` only):** The runtime combines any
+  explicit `CLERK_AUTHORIZED_PARTIES` entries with normalized `https://<host>`
+  origins derived from Vercel's `VERCEL_URL` and `VERCEL_BRANCH_URL` variables
+  (trimming whitespace and trailing slashes, deduplicating while preserving
+  order). `CLERK_AUTHORIZED_PARTIES` may be empty or unset in Preview as long
+  as at least one valid preview origin resolves; otherwise startup fails closed
+  with `ValueError`. Malformed preview host values (paths, query strings,
+  fragments, userinfo `@`, whitespace, or non-`https` schemes) are rejected at
+  startup.
+- **Production and all other environments (`VERCEL_ENV=production`,
+  `development`, unset, or any non-`preview` value):** `VERCEL_URL` and
+  `VERCEL_BRANCH_URL` are completely ignored. Startup fails closed with
+  `ValueError` unless explicit `CLERK_AUTHORIZED_PARTIES` is configured.
+
+Production must use production credentials and stable explicit production
+origin(s). Preview must use an isolated Neon branch/project and preview/test
+Clerk configuration. Never put a production Neon URL into Vercel Preview.
 Do not commit any of these values.
 
 ## Provisioning Application Users
@@ -113,6 +134,28 @@ In `hybrid` and `legacy`, `READ_PIN_HASH`, `WRITE_PIN_HASH`, and
 `FUSBALL_PHONE_API_TOKEN` retain compatibility behavior. They are not a
 substitute for individual production identity. Remove fallback secrets from
 hosted configuration after strict Clerk validation.
+
+## Preview Cutover And Verification Checklist
+
+When moving Vercel Preview to strict Clerk or validating a new PR preview:
+
+1. Confirm Preview environment variables use `FUSBALL_AUTH_MODE=clerk`, an
+   isolated preview `DATABASE_URL`, and preview/test Clerk keys. Remove stale
+   per-branch preview URLs from `CLERK_AUTHORIZED_PARTIES` (leave unset or list
+   only stable preview origins so `VERCEL_URL` and `VERCEL_BRANCH_URL` resolve
+   automatically when `VERCEL_ENV=preview`). Remove legacy fallback secrets
+   once strict Preview validation completes.
+2. Apply any pending Neon migrations to the isolated preview database and
+   verify `GET /api/health` returns `200 {"ok": true}` (a `503` with
+   `schema_incompatible` indicates pending or mismatched migrations).
+3. Open `/phone` anonymously on the Preview URL and confirm redirect to
+   `/login?next=/phone` (the same flow as Production, with no embedded
+   `<SignIn />` on `/phone`).
+4. Sign in via `/login` and verify `GET /api/auth/me` returns `200` with the
+   expected `subject`, `display_name`, and `role` on both the deployment URL
+   and branch alias URL without manual `CLERK_AUTHORIZED_PARTIES` edits.
+5. Verify negative strict-mode checks (anonymous protected reads/writes return
+   `401`, legacy PIN/token headers are ignored, `reader` writes return `403`).
 
 ## Rollout Validation And Evidence
 

@@ -29,4 +29,7 @@ app = create_app(
     clerk_authorized_parties=os.environ.get("CLERK_AUTHORIZED_PARTIES"),
     clerk_publishable_key=os.environ.get("CLERK_PUBLISHABLE_KEY"),
     clerk_frontend_api_url=os.environ.get("CLERK_FRONTEND_API_URL"),
+    vercel_env=os.environ.get("VERCEL_ENV"),
+    vercel_url=os.environ.get("VERCEL_URL"),
+    vercel_branch_url=os.environ.get("VERCEL_BRANCH_URL"),
 )

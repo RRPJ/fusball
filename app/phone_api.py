@@ -144,6 +144,9 @@ def create_app(
     clerk_authorized_parties: str | None = None,
     clerk_publishable_key: str | None = None,
     clerk_frontend_api_url: str | None = None,
+    vercel_env: str | None = None,
+    vercel_url: str | None = None,
+    vercel_branch_url: str | None = None,
 ) -> Flask:
     """Create the phone API app.
 
@@ -160,6 +163,9 @@ def create_app(
       clerk_authorized_parties: Comma-separated allowed frontend origins.
       clerk_publishable_key: Clerk browser publishable key.
       clerk_frontend_api_url: Clerk Frontend API origin for pinned browser SDKs.
+      vercel_env: Optional Vercel runtime environment (preview enables dynamic hosts).
+      vercel_url: Optional Vercel deployment hostname or https origin.
+      vercel_branch_url: Optional Vercel branch alias hostname or https origin.
     """
     if auth_mode not in AUTH_MODES:
         raise ValueError(f"unsupported auth mode: {auth_mode}")
@@ -184,6 +190,9 @@ def create_app(
             secret_key=clerk_secret_key,
             authorized_parties=clerk_authorized_parties,
             database_url=app.config["DATABASE_URL"],
+            vercel_env=vercel_env,
+            vercel_url=vercel_url,
+            vercel_branch_url=vercel_branch_url,
         )
 
     write_store_error: str | None = None
@@ -388,6 +397,9 @@ def main() -> None:
         clerk_authorized_parties=os.environ.get("CLERK_AUTHORIZED_PARTIES"),
         clerk_publishable_key=os.environ.get("CLERK_PUBLISHABLE_KEY"),
         clerk_frontend_api_url=os.environ.get("CLERK_FRONTEND_API_URL"),
+        vercel_env=os.environ.get("VERCEL_ENV"),
+        vercel_url=os.environ.get("VERCEL_URL"),
+        vercel_branch_url=os.environ.get("VERCEL_BRANCH_URL"),
     )
     app.run(host="0.0.0.0", port=8080, debug=False)
 
