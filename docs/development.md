@@ -102,10 +102,10 @@ matching Vercel environment rather than committing an env file.
 | Variable | Preview | Production |
 | --- | --- | --- |
 | `DATABASE_URL` | Isolated Neon preview branch/project | Dedicated Neon production database |
-| `FUSBALL_AUTH_MODE` | `clerk` | `clerk` |
+| `FUSBALL_AUTH_MODE` | `clerk` (matches Production `/login` flow) | `clerk` |
 | `CLERK_SECRET_KEY` | Preview/test Clerk key | Production Clerk key |
 | `CLERK_PUBLISHABLE_KEY` | Matching preview/test key | Matching production key |
-| `CLERK_AUTHORIZED_PARTIES` | Exact preview origin(s) | Exact production origin(s) |
+| `CLERK_AUTHORIZED_PARTIES` | Optional for stable preview origin(s); `VERCEL_URL` / `VERCEL_BRANCH_URL` auto-resolve when `VERCEL_ENV=preview` | Required explicit stable production origin(s); `VERCEL_URL` / `VERCEL_BRANCH_URL` are ignored |
 | `CLERK_FRONTEND_API_URL` | Optional derivation fallback | Optional derivation fallback |
 
 Operational-only secrets:
@@ -305,12 +305,30 @@ have actually been performed. Never record secrets or full connection strings.
 
 Hosted:
 
-- Startup failure in `clerk` mode: verify all Clerk values, exact authorized
-  origins, and `DATABASE_URL`.
-- `/api/health` returns `503`: check Neon reachability and run
-  `migrate_neon_schema.py` plus `check_neon_integrity.py`.
-- Signed in but unauthorized: provision an active `app_users` row using the
-  immutable Clerk subject.
+- Startup failure in `clerk` mode: verify all Clerk values and `DATABASE_URL`.
+  Outside `VERCEL_ENV=preview`, startup fails closed unless explicit
+  `CLERK_AUTHORIZED_PARTIES` is configured. In `VERCEL_ENV=preview`, malformed
+  `VERCEL_URL` / `VERCEL_BRANCH_URL` values (paths, query strings, userinfo,
+  whitespace, or non-`https` schemes) or an empty resolved origin list also
+  fail startup with `ValueError`.
+- `/api/health` returns `503` (and `/phone` shows a mapped reason code in the
+  offline banner and status bar):
+  - `schema_incompatible`: pending or mismatched Neon migrations. Inspect with
+    `python scripts\migrate_neon_schema.py`, apply with
+    `python scripts\migrate_neon_schema.py --database-url "<database-url>" --apply`,
+    then run `python scripts\check_neon_integrity.py --database-url "<database-url>"`.
+  - `database_unavailable`: Neon connection failed; verify `DATABASE_URL`,
+    Neon compute availability, and network access.
+  - `data_directory_unavailable` / `store_unavailable`: storage backend could
+    not initialize or respond; check runtime configuration and store logs.
+  - Generic `API offline.`: network failure, timeout, non-JSON error, or
+    unmapped reason. `/phone` recovers automatically once `/api/health`
+    returns `200`.
+- Signed in but unauthorized (`401` on `/api/auth/me` or missing Admin tab):
+  verify the user has an active `app_users` row for the immutable Clerk subject
+  and that the deployment origin is authorized (in Preview, verify
+  `VERCEL_ENV=preview` and remove stale per-branch URLs from
+  `CLERK_AUTHORIZED_PARTIES`).
 - Preview changes production data: stop writes immediately and replace the
   preview `DATABASE_URL` with an isolated target.
 

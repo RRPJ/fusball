@@ -298,3 +298,174 @@ class PhoneBrowserTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
                 server.server_close()
+
+    def test_health_readiness_reasons_in_browser(self) -> None:
+        import shelve
+
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = (
+            str(edge)
+            if edge.is_file()
+            else shutil.which("chromium") or shutil.which("google-chrome")
+        )
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required")
+
+        health_state: dict[str, object] = {"payload": {"ok": True}}
+
+        class ConfigurableHealthStore(ShelveWriteStore):
+            def readiness(self):
+                return dict(health_state["payload"])
+
+        with TemporaryDirectory(prefix=".phone-health-test-", dir=ROOT) as directory:
+            db_dir = Path(directory)
+            with shelve.open(str(db_dir / "playerdb")) as players:
+                players["alice"] = (trueskill.Rating(), trueskill.Rating())
+                players["bob"] = (trueskill.Rating(), trueskill.Rating())
+
+            app = create_app(
+                db_dir=db_dir,
+                operator_token="test-token",
+                write_store=ConfigurableHealthStore(db_dir),
+            )
+
+            @app.post("/__test__/health-scenario")
+            def set_health_scenario():
+                health_state["payload"] = request.get_json(force=True)
+                return {"ok": True}
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = (ROOT / "tests" / "phone_health_offline.js").read_text(
+                        encoding="utf-8"
+                    )
+                    html = response.get_data(as_text=True).replace(
+                        "</body>", f"<script>{script}</script></body>"
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    [
+                        browser,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--disable-extensions",
+                        f"--user-data-dir={db_dir / 'browser'}",
+                        "--virtual-time-budget=15000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{server.server_port}/phone",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
+                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_cold_load_health_schema_incompatible_keeps_status_text(self) -> None:
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = (
+            str(edge)
+            if edge.is_file()
+            else shutil.which("chromium") or shutil.which("google-chrome")
+        )
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required")
+
+        class UnreadyStore(ShelveWriteStore):
+            def readiness(self):
+                return {
+                    "ok": False,
+                    "store": "neon",
+                    "reason": "schema_incompatible",
+                    "missing_tables": ["player_events"],
+                }
+
+        with TemporaryDirectory(prefix=".phone-cold-health-test-", dir=ROOT) as directory:
+            db_dir = Path(directory)
+            app = create_app(
+                db_dir=db_dir,
+                operator_token="test-token",
+                write_store=UnreadyStore(db_dir),
+            )
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = """
+                    window.addEventListener('load', async () => {
+                      const waitFor = async (predicate, message) => {
+                        for (let i = 0; i < 100; i++) {
+                          if (predicate()) return;
+                          await new Promise((r) => setTimeout(r, 30));
+                        }
+                        throw new Error(message);
+                      };
+                      try {
+                        const banner = () => document.getElementById('offlineBanner').textContent;
+                        const status = () => document.getElementById('statusText').textContent;
+                        await waitFor(
+                          () => banner().includes('schema_incompatible'),
+                          'banner reason',
+                        );
+                        await new Promise((r) => setTimeout(r, 400));
+                        if (!status().includes('schema_incompatible')) {
+                          throw new Error(`status overwritten: ${status()}`);
+                        }
+                        document.body.dataset.testResult = 'pass';
+                      } catch (err) {
+                        document.body.dataset.testResult = `fail: ${err.message}`;
+                      }
+                    });
+                    """
+                    html = response.get_data(as_text=True).replace(
+                        "</body>", f"<script>{script}</script></body>"
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    [
+                        browser,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--disable-extensions",
+                        f"--user-data-dir={db_dir / 'browser'}",
+                        "--virtual-time-budget=8000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{server.server_port}/phone",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
+                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
