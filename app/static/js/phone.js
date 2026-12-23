@@ -1233,12 +1233,47 @@
       return typeof row.player_id === 'string' ? row.player_id : row.name.toLowerCase();
     }
 
+    function leaderboardFormKey(data) {
+      const raw = data && typeof data.recent_form_5 === 'string'
+        ? data.recent_form_5.toUpperCase().replace(/[^WL]/g, '').slice(-5)
+        : '';
+      let score = null;
+      if (data && typeof data.form_score === 'number' && Number.isFinite(data.form_score)) {
+        score = data.form_score;
+      } else if (data && data.form_score !== null && raw.length > 0) {
+        const wins = [...raw].filter(ch => ch === 'W').length;
+        score = Math.round(((wins + 0.5 * (5 - raw.length)) / 5) * 1000) / 1000;
+      }
+      return {
+        active: score !== null,
+        score: score ?? -1,
+        padded: raw.padStart(5, '\u00b7'),
+        played: raw.length,
+      };
+    }
+
+    function compareLeaderboardForm(a, b) {
+      const s = state.playerStats || {};
+      const fa = leaderboardFormKey(s[leaderboardPlayerKey(a)]);
+      const fb = leaderboardFormKey(s[leaderboardPlayerKey(b)]);
+      if (fa.active !== fb.active) return fb.active ? 1 : -1;
+      if (fa.active) {
+        if (fb.score !== fa.score) return fb.score - fa.score;
+        const rank = ch => (ch === 'W' ? 2 : ch === 'L' ? 0 : 1);
+        for (let i = 4; i >= 0; i--) {
+          const diff = rank(fb.padded[i]) - rank(fa.padded[i]);
+          if (diff !== 0) return diff;
+        }
+        if (fb.played !== fa.played) return fb.played - fa.played;
+      }
+      return Number(a.position || 999) - Number(b.position || 999);
+    }
+
     function leaderboardSortValue(row) {
       const s = state.playerStats;
       const k = leaderboardPlayerKey(row);
       if (state.leaderboardSort === 'offense') return Number(row.offense_level || 0);
       if (state.leaderboardSort === 'defense') return Number(row.defense_level || 0);
-      if (state.leaderboardSort === 'form') return s && s[k] ? Number(s[k].win_rate || 0) : 0;
       if (state.leaderboardSort === 'streak') return s && s[k] ? Number(s[k].streak || 0) : 0;
       if (state.leaderboardSort === 'improved') return s && s[k] ? Number(s[k].improved || 0) : 0;
       return Number(row.level || 0);
@@ -1257,8 +1292,8 @@
       if (state.leaderboardSort === 'offense') return formatLeaderboardRating(row.offense_level);
       if (state.leaderboardSort === 'defense') return formatLeaderboardRating(row.defense_level);
       if (state.leaderboardSort === 'form') {
-        if (!s || !s[k]) return '\u2014';
-        const f = s[k].recent_form_5;
+        const f = s && s[k] && typeof s[k].recent_form_5 === 'string' ? s[k].recent_form_5 : '';
+        if (!f) return '\u2014';
         return f.split('').map(c => `<span class='form-${c.toLowerCase()}'>${c}</span>`).join(' ');
       }
       if (state.leaderboardSort === 'streak') return s && s[k] ? String(s[k].streak) : '\u2014';
@@ -1428,6 +1463,9 @@
         return;
       }
       const ordered = [...filtered].sort((a, b) => {
+        if (state.leaderboardSort === 'form') {
+          return compareLeaderboardForm(a, b);
+        }
         const diff = leaderboardSortValue(b) - leaderboardSortValue(a);
         if (diff !== 0) return diff;
         return Number(a.position || 999) - Number(b.position || 999);

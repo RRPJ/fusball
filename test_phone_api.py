@@ -2356,6 +2356,72 @@ class C3AnalyticsApiTests(unittest.TestCase):
                     self.assertEqual(delta["defense"], 0)
                     self.assertEqual(prof["trend"], delta)
 
+    def test_stats_and_profile_endpoints_expose_form_score_across_public_and_protected_routes(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                for name in ("alice", "bob", "zoe"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+
+            store = ShelveWriteStore(tmp_path)
+            # Alice plays LWW (win_rate=0.667, recent_form_5="LWW", form_score=0.6).
+            # Zoe has 0 matches.
+            store.submit_match(["bob"], ["alice"], 5, 3, source="test")
+            store.submit_match(["alice"], ["bob"], 5, 2, source="test")
+            store.submit_match(["alice"], ["bob"], 5, 1, source="test")
+
+            app = create_app(
+                db_dir=tmp_path,
+                operator_token=self.operator_token,
+                write_store=store,
+            )
+            client = app.test_client()
+
+            for system in ("trueskill", "elo"):
+                stats = client.get(f"/api/stats?system={system}").get_json()
+                pub_stats = client.get(f"/api/public/stats?system={system}").get_json()
+                assert stats is not None and pub_stats is not None
+
+                self.assertEqual(stats["alice"]["recent_form_5"], "LWW")
+                self.assertEqual(stats["alice"]["win_rate"], 0.667)
+                self.assertEqual(stats["alice"]["form_score"], 0.6)
+                self.assertEqual(stats["bob"]["recent_form_5"], "WLL")
+                self.assertEqual(stats["bob"]["form_score"], 0.4)
+                self.assertNotIn("zoe", stats)
+
+                self.assertEqual(
+                    set(pub_stats["alice"].keys()),
+                    {"win_rate", "streak", "improved", "form_score", "recent_form_5"},
+                )
+                self.assertEqual(pub_stats["alice"]["recent_form_5"], "LWW")
+                self.assertEqual(pub_stats["alice"]["win_rate"], 0.667)
+                self.assertEqual(pub_stats["alice"]["form_score"], 0.6)
+                self.assertEqual(pub_stats["bob"]["form_score"], 0.4)
+                self.assertNotIn("zoe", pub_stats)
+
+                for path in (
+                    f"/api/player/alice/profile?system={system}",
+                    f"/api/public/player/alice/profile?system={system}",
+                ):
+                    prof = client.get(path).get_json()
+                    assert prof is not None
+                    self.assertEqual(prof["summary"]["recent_form_5"], "LWW")
+                    self.assertEqual(prof["summary"]["win_rate"], 0.667)
+                    self.assertEqual(prof["summary"]["form_score"], 0.6)
+
+                for path in (
+                    f"/api/player/zoe/profile?system={system}",
+                    f"/api/public/player/zoe/profile?system={system}",
+                ):
+                    prof = client.get(path).get_json()
+                    assert prof is not None
+                    self.assertEqual(prof["summary"]["recent_form_5"], "")
+                    self.assertEqual(prof["summary"]["win_rate"], 0.0)
+                    self.assertIn("form_score", prof["summary"])
+                    self.assertIsNone(prof["summary"]["form_score"])
+
 
 if __name__ == "__main__":
     unittest.main()
