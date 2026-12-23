@@ -436,10 +436,46 @@
       }
     }
 
-    function setOfflineMode(reason = 'API offline.') {
-      if (state.offline) return;
+    const DEFAULT_OFFLINE_REASON = 'API offline.';
+    const HEALTH_OFFLINE_REASONS = {
+      schema_incompatible:
+        'API unavailable (schema_incompatible): database migrations or schema update required.',
+      database_unavailable:
+        'API unavailable (database_unavailable): database is unreachable.',
+      data_directory_unavailable:
+        'API unavailable (data_directory_unavailable): local data directory is unavailable.',
+      store_unavailable:
+        'API unavailable (store_unavailable): storage backend is unavailable.',
+    };
+
+    function formatHealthOfflineReason(reason) {
+      if (
+        typeof reason === 'string' &&
+        Object.prototype.hasOwnProperty.call(HEALTH_OFFLINE_REASONS, reason)
+      ) {
+        return HEALTH_OFFLINE_REASONS[reason];
+      }
+      return DEFAULT_OFFLINE_REASON;
+    }
+
+    function setOfflineMode(reason = DEFAULT_OFFLINE_REASON, options = {}) {
+      const nextReason =
+        typeof reason === 'string' && reason.trim()
+          ? reason.trim()
+          : DEFAULT_OFFLINE_REASON;
+      if (state.offline) {
+        const shouldUpdate =
+          nextReason !== state.offlineReason &&
+          (nextReason !== DEFAULT_OFFLINE_REASON || !!options.forceUpdate);
+        if (shouldUpdate) {
+          state.offlineReason = nextReason;
+          renderOfflineBanner();
+          setStatus(`${nextReason} Match entry is disabled.`, 'bad');
+        }
+        return;
+      }
       state.offline = true;
-      state.offlineReason = reason;
+      state.offlineReason = nextReason;
       state.lastOfflineAt = Date.now();
       abortInFlightGets();
       document.body.classList.add('offline');
@@ -452,7 +488,7 @@
         renderLeaderboard(cached.items);
       }
       renderOfflineBanner();
-      setStatus('API offline. Match entry is disabled.', 'bad');
+      setStatus(`${nextReason} Match entry is disabled.`, 'bad');
       renderPresenceStatus();
       renderOddsStatus();
       renderLeaderboardFreshness();
@@ -493,15 +529,23 @@
         try {
           const response = await apiFetch('/api/health', {
             allowOffline: true,
+            skipAutoOffline: true,
             timeoutMs: 1200,
           });
           if (response.ok) {
             clearOfflineMode();
             return;
           }
-          setOfflineMode('API offline.');
+          let reason = DEFAULT_OFFLINE_REASON;
+          try {
+            const payload = await response.json();
+            reason = formatHealthOfflineReason(payload && payload.reason);
+          } catch {
+            reason = DEFAULT_OFFLINE_REASON;
+          }
+          setOfflineMode(reason, { forceUpdate: true });
         } catch {
-          setOfflineMode('API offline.');
+          setOfflineMode(DEFAULT_OFFLINE_REASON, { forceUpdate: true });
         }
       };
 
@@ -721,8 +765,8 @@
             return await retried;
           }
         }
-        if (response.status === 503) {
-          setOfflineMode('API offline.');
+        if (response.status === 503 && !options.skipAutoOffline) {
+          setOfflineMode(DEFAULT_OFFLINE_REASON);
         }
         trackOutcome = 'success';
         return response;
@@ -733,12 +777,14 @@
         }
         if (error && error.name === 'AbortError') {
           if (state.offline && !options.allowOffline) {
-            throw new Error('API offline.');
+            throw new Error(DEFAULT_OFFLINE_REASON);
           }
           throw new Error('Request timed out.');
         }
-        setOfflineMode('API offline.');
-        throw new Error('API offline.');
+        if (!options.skipAutoOffline) {
+          setOfflineMode(DEFAULT_OFFLINE_REASON);
+        }
+        throw new Error(DEFAULT_OFFLINE_REASON);
       } finally {
         window.clearTimeout(timeoutId);
         if (method === 'GET') {

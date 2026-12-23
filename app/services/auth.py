@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal, Protocol, Sequence, cast
+from urllib.parse import urlsplit
 
 import httpx
 from flask import Request
@@ -135,13 +137,86 @@ class ClerkRequestAuthenticator:
         return self._role_store.resolve_actor(subject)
 
 
+_PREVIEW_HOST_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+def _normalize_vercel_preview_origin(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if any(ch.isspace() for ch in raw) or "\\" in raw or "?" in raw or "#" in raw:
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
+
+    candidate = raw if "://" in raw else f"https://{raw}"
+    parsed = urlsplit(candidate)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Vercel preview origin must use https: {value!r}")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
+    if parsed.path.rstrip("/") != "" or parsed.query or parsed.fragment:
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
+
+    hostname = (parsed.hostname or "").lower()
+    if not _PREVIEW_HOST_RE.match(hostname):
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"malformed Vercel preview origin: {value!r}") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
+
+    return f"https://{hostname}:{port}" if port is not None else f"https://{hostname}"
+
+
+def resolve_clerk_authorized_parties(
+    authorized_parties: str | None,
+    *,
+    vercel_env: str | None = None,
+    vercel_url: str | None = None,
+    vercel_branch_url: str | None = None,
+) -> list[str]:
+    resolved: list[str] = []
+    seen: set[str] = set()
+
+    def _add(origin: str | None) -> None:
+        if not origin or origin in seen:
+            return
+        seen.add(origin)
+        resolved.append(origin)
+
+    for party in (authorized_parties or "").split(","):
+        normalized = party.strip().rstrip("/")
+        _add(normalized)
+
+    if vercel_env == "preview":
+        for preview_value in (vercel_url, vercel_branch_url):
+            _add(_normalize_vercel_preview_origin(preview_value))
+
+    if not resolved:
+        raise ValueError("at least one Clerk authorized party is required")
+    return resolved
+
+
 def build_clerk_authenticator(
     *,
     secret_key: str | None,
     authorized_parties: str | None,
     database_url: str | None,
+    vercel_env: str | None = None,
+    vercel_url: str | None = None,
+    vercel_branch_url: str | None = None,
 ) -> ClerkRequestAuthenticator:
-    parties = [party.strip() for party in (authorized_parties or "").split(",") if party.strip()]
+    parties = resolve_clerk_authorized_parties(
+        authorized_parties,
+        vercel_env=vercel_env,
+        vercel_url=vercel_url,
+        vercel_branch_url=vercel_branch_url,
+    )
     if not secret_key or not database_url:
         raise ValueError("Clerk auth requires CLERK_SECRET_KEY and DATABASE_URL")
     return ClerkRequestAuthenticator(

@@ -9,15 +9,18 @@ runtime. `app/phone_api.py:create_app()` is the composition root;
 ## Deployment Profiles
 
 - **Production:** Vercel + authoritative Neon + strict Clerk
-  (`FUSBALL_AUTH_MODE=clerk`).
-- **Preview:** Vercel Preview + isolated Neon preview data + matching Clerk
-  configuration.
+  (`FUSBALL_AUTH_MODE=clerk`, explicit `CLERK_AUTHORIZED_PARTIES`).
+- **Preview:** Vercel Preview + isolated Neon preview data + strict Clerk
+  (`FUSBALL_AUTH_MODE=clerk`, dedicated `/login` flow, with automatic
+  `VERCEL_ENV=preview` origin resolution for `VERCEL_URL` and
+  `VERCEL_BRANCH_URL`).
 - **Local development:** shelve under `app/` or
   `FUSBALL_PHONE_API_DB_DIR`, normally with legacy PIN/token compatibility.
   Local development can instead use Neon and Clerk when explicitly configured.
 
-The code defaults to `legacy` auth mode for compatibility. Production must set
-`FUSBALL_AUTH_MODE=clerk`; it must not rely on the default.
+The code defaults to `legacy` auth mode for compatibility. Both Preview and
+Production must set `FUSBALL_AUTH_MODE=clerk`; they must not rely on the
+default.
 
 ## Browser Routes
 
@@ -125,12 +128,15 @@ return `503`.
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Selects authoritative Neon storage |
-| `FUSBALL_AUTH_MODE` | Set to `clerk` for production |
+| `FUSBALL_AUTH_MODE` | Set to `clerk` for both Preview and Production |
 | `CLERK_SECRET_KEY` | Backend session verification |
 | `CLERK_PUBLISHABLE_KEY` | Browser Clerk integration; also used to derive the frontend origin |
-| `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact allowed frontend origins |
+| `CLERK_AUTHORIZED_PARTIES` | Comma-separated exact allowed frontend origins (required in Production; optional in Vercel Preview where `VERCEL_ENV=preview` appends normalized `VERCEL_URL` / `VERCEL_BRANCH_URL` origins) |
 | `CLERK_FRONTEND_API_URL` | Optional frontend-origin compatibility fallback |
 
+When `VERCEL_ENV` is anything other than `preview` (including `production`,
+`development`, or unset), `VERCEL_URL` and `VERCEL_BRANCH_URL` are ignored and
+startup fails closed unless explicit `CLERK_AUTHORIZED_PARTIES` is configured.
 Preview must use preview-specific Neon and Clerk values and must never point at
 production ranking data.
 
@@ -160,9 +166,20 @@ Public readiness endpoint.
 Shelve readiness checks the configured data directory and reads the current
 player store when present. Neon readiness checks connectivity, all required
 tables, and an exact match between the applied `schema_migrations` rows and the
-ordered migration manifest. Failure responses expose a reason such as
-`store_unavailable`, `database_unavailable`, or `schema_incompatible`, without
-including connection details.
+ordered migration manifest. Failure responses expose a non-secret `reason`
+without including connection details:
+
+- `schema_incompatible`: pending or mismatched database migrations / schema
+  update required.
+- `database_unavailable`: Neon database could not be reached.
+- `data_directory_unavailable`: local shelve data directory is unavailable.
+- `store_unavailable`: storage backend could not initialize or respond.
+
+`/phone` maps these four known `reason` codes into clear offline banner and
+status messages (updating the banner even if an earlier `503` already triggered
+offline mode), never displays secrets or unknown internal fields, falls back to
+`API offline.` for network errors, timeouts, non-JSON responses, or unknown
+reasons, and recovers automatically when `/api/health` returns `200`.
 
 ## Identity
 
