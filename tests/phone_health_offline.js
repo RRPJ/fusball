@@ -182,6 +182,35 @@ window.addEventListener('load', async () => {
       throw new Error(`unexpected recovery status: ${statusText().textContent}`);
     }
 
+    // 10. Concurrent 503 on another GET does not abort an in-flight /api/health probe.
+    await setHealthScenario({ ok: false, reason: 'schema_incompatible' });
+    let releaseHealth;
+    const delayedHealthGate = new Promise((resolve) => {
+      releaseHealth = resolve;
+    });
+    const prevFetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (url === '/api/health') {
+        return delayedHealthGate.then(() => prevFetch(url, options));
+      }
+      if (typeof url === 'string' && url.startsWith('/api/leaderboard?')) {
+        return Promise.resolve(new Response('{"error":"unavailable"}', { status: 503 }));
+      }
+      return prevFetch(url, options);
+    };
+    startHealthMonitor();
+    await refreshLeaderboard().catch(() => {});
+    await waitFor(() => document.body.classList.contains('offline'), 'concurrent 503 offline');
+    releaseHealth();
+    window.fetch = prevFetch;
+    await waitFor(
+      () => banner().textContent.includes('schema_incompatible'),
+      `in-flight /api/health aborted by concurrent 503 (got: ${banner().textContent})`,
+    );
+    if (!statusText().textContent.includes('schema_incompatible')) {
+      throw new Error(`status missing schema_incompatible after concurrent 503: ${statusText().textContent}`);
+    }
+
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;

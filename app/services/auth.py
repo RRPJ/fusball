@@ -169,8 +169,11 @@ def _normalize_vercel_preview_origin(value: str | None) -> str | None:
         raise ValueError(f"malformed Vercel preview origin: {value!r}") from exc
     if port is not None and not (1 <= port <= 65535):
         raise ValueError(f"malformed Vercel preview origin: {value!r}")
+    expected_netloc = f"{hostname}:{port}" if port is not None else hostname
+    if parsed.netloc.lower() != expected_netloc:
+        raise ValueError(f"malformed Vercel preview origin: {value!r}")
 
-    return f"https://{hostname}:{port}" if port is not None else f"https://{hostname}"
+    return f"https://{expected_netloc}"
 
 
 def resolve_clerk_authorized_parties(

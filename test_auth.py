@@ -126,6 +126,8 @@ class ResolveClerkAuthorizedPartiesTests(unittest.TestCase):
             "deploy-123.vercel.app\\evil",
             "notahostname",
             "deploy-123.vercel.app:notaport",
+            "deploy-123.vercel.app:",
+            "https://deploy-123.vercel.app:",
         ]
         for bad in malformed_values:
             with self.subTest(bad_origin=bad):

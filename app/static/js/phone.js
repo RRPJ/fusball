@@ -471,6 +471,8 @@
           state.offlineReason = nextReason;
           renderOfflineBanner();
           setStatus(`${nextReason} Match entry is disabled.`, 'bad');
+        } else if (options.forceUpdate) {
+          setStatus(`${state.offlineReason || DEFAULT_OFFLINE_REASON} Match entry is disabled.`, 'bad');
         }
         return;
       }
@@ -737,7 +739,8 @@
         : (method === 'GET' ? 2200 : 5000);
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
-      if (method === 'GET') {
+      const trackInFlightGet = method === 'GET' && !options.allowOffline;
+      if (trackInFlightGet) {
         state.inFlightGetControllers.add(controller);
       }
 
@@ -787,7 +790,7 @@
         throw new Error(DEFAULT_OFFLINE_REASON);
       } finally {
         window.clearTimeout(timeoutId);
-        if (method === 'GET') {
+        if (trackInFlightGet) {
           state.inFlightGetControllers.delete(controller);
         }
         if (startedTracking && trackOutcome === 'success') {
@@ -2409,6 +2412,10 @@
       setLeaderboardFilter('all');
       loadPlayers()
         .then(() => refreshPresence())
-        .catch((e) => setStatus(e.message, 'bad'));
+        .catch((e) => {
+          if (!state.offline) {
+            setStatus(e.message, 'bad');
+          }
+        });
       startHealthMonitor();
     });
