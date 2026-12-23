@@ -27,11 +27,12 @@
 
   const params = new URLSearchParams(window.location.search);
   const initialSinglePlayer = (params.get('player') || '').trim().toLowerCase();
-  const initialPlayersParam = (params.get('players') || '')
-    .split(',')
-    .map(p => p.trim().toLowerCase())
-    .filter(Boolean)
-    .slice(0, MAX_SELECTED_PLAYERS);
+  const initialPlayersParam = [...new Set(
+    (params.get('players') || '')
+      .split(',')
+      .map(p => p.trim().toLowerCase())
+      .filter(Boolean)
+  )].slice(0, MAX_SELECTED_PLAYERS);
 
   const state = {
     system: VALID_SYSTEMS.has(params.get('system')) ? params.get('system') : 'trueskill',
@@ -82,6 +83,7 @@
     h2hP2: document.getElementById('h2hP2'),
     h2hSwapBtn: document.getElementById('h2hSwapBtn'),
     h2hStatus: document.getElementById('h2hStatus'),
+    h2hRetryBtn: document.getElementById('h2hRetryBtn'),
     h2hError: document.getElementById('h2hError'),
     h2hResult: document.getElementById('h2hResult'),
     recordsGrid: document.getElementById('recordsGrid'),
@@ -139,10 +141,12 @@
       btn.setAttribute('aria-selected', String(active));
     });
     els.sortButtons.forEach(btn => {
+      const th = btn.closest('th');
+      if (!th) return;
       if (btn.dataset.sort === state.sortKey) {
-        btn.setAttribute('aria-sort', state.sortDir === 'asc' ? 'ascending' : 'descending');
+        th.setAttribute('aria-sort', state.sortDir === 'asc' ? 'ascending' : 'descending');
       } else {
-        btn.removeAttribute('aria-sort');
+        th.removeAttribute('aria-sort');
       }
     });
   }
@@ -406,7 +410,9 @@
   /* Pillar 2: Multi-player Chronological Trajectory + Sortable Player Breakdown */
   function reconcileSelectedPlayers(trajectories) {
     const available = new Set((trajectories.players || []).map(p => p.player_id));
-    state.selectedPlayers = state.selectedPlayers.filter(id => available.has(id)).slice(0, MAX_SELECTED_PLAYERS);
+    state.selectedPlayers = [...new Set(
+      state.selectedPlayers.filter(id => available.has(id))
+    )].slice(0, MAX_SELECTED_PLAYERS);
     if (!state.selectedPlayers.length) {
       state.selectedPlayers = (trajectories.default_players || []).slice(0, MAX_SELECTED_PLAYERS);
       state.explicitPlayerSelection = false;
@@ -702,11 +708,16 @@
     const players = (data.trajectories?.players || []).slice().sort((a, b) => a.name.localeCompare(b.name));
     const options = players.map(p => `<option value="${esc(p.player_id)}">${esc(p.name)}</option>`).join('');
     if (players.length < 2) {
+      ++state.h2hVersion;
+      state.h2h1 = '';
+      state.h2h2 = '';
       els.h2hP1.innerHTML = '<option value="">Need at least 2 players</option>';
       els.h2hP2.innerHTML = '<option value="">Need at least 2 players</option>';
       els.h2hP1.disabled = true;
       els.h2hP2.disabled = true;
       els.h2hSwapBtn.disabled = true;
+      els.h2hError.hidden = true;
+      els.h2hRetryBtn.hidden = true;
       els.h2hStatus.textContent = 'Not enough active players in this filter window for H2H comparison.';
       els.h2hResult.innerHTML = '';
       return;
@@ -734,19 +745,26 @@
     loadH2H();
   }
 
+  function showH2HError(message) {
+    els.h2hResult.innerHTML = '';
+    els.h2hStatus.textContent = 'Head-to-head unavailable.';
+    els.h2hError.hidden = false;
+    els.h2hError.textContent = message;
+    els.h2hRetryBtn.hidden = false;
+  }
+
   async function loadH2H() {
+    const req = ++state.h2hVersion;
     els.h2hError.hidden = true;
+    els.h2hRetryBtn.hidden = true;
     if (!state.h2h1 || !state.h2h2 || state.h2h1 === state.h2h2) {
       els.h2hStatus.textContent = 'Select two distinct players to compare head-to-head.';
       els.h2hResult.innerHTML = '';
       return;
     }
-    const req = ++state.h2hVersion;
     els.h2hStatus.textContent = 'Loading head-to-head matchup...';
     if (!navigator.onLine) {
-      els.h2hStatus.textContent = 'Offline.';
-      els.h2hError.hidden = false;
-      els.h2hError.textContent = 'Offline: unable to load head-to-head comparison.';
+      showH2HError('Offline: unable to load head-to-head comparison. Reconnect and click Retry.');
       return;
     }
     try {
@@ -764,9 +782,7 @@
       renderH2H(h2h);
     } catch (error) {
       if (req !== state.h2hVersion) return;
-      els.h2hStatus.textContent = 'Could not load head-to-head matchup.';
-      els.h2hError.hidden = false;
-      els.h2hError.textContent = error.message;
+      showH2HError(navigator.onLine ? `Could not load head-to-head matchup. ${error.message}` : 'Offline: unable to load head-to-head comparison. Reconnect and click Retry.');
     }
   }
 
@@ -952,9 +968,11 @@
     populateH2HSelectors(data);
     renderRecords(data);
     renderNotableMatches(data);
+    syncUrl();
   }
 
   function showError(message) {
+    ++state.h2hVersion;
     els.errorBanner.hidden = false;
     els.errorBanner.textContent = message;
     els.retryBtn.hidden = false;
@@ -1048,6 +1066,7 @@
     loadH2H();
   });
   els.retryBtn.addEventListener('click', refresh);
+  els.h2hRetryBtn.addEventListener('click', loadH2H);
 
   /* Sticky section jump highlight */
   els.jumpLinks.forEach(link => link.addEventListener('click', () => {
@@ -1070,6 +1089,7 @@
 
   window.addEventListener('offline', () => {
     ++state.requestVersion;
+    ++state.h2hVersion;
     showError('Offline: unable to load statistics. Reconnect and click Retry.');
   });
   window.addEventListener('online', refresh);

@@ -244,17 +244,24 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
-    @bp.get("/api/public/analytics")
-    def public_analytics() -> object:
+    def parse_analytics_filters():
         scope = request.args.get("scope", default="all", type=str)
         if scope not in VALID_SCOPES:
-            return jsonify({"error": "invalid scope"}), 400
+            return None, (jsonify({"error": "invalid scope"}), 400)
         system = request.args.get("system", default="trueskill", type=str)
         if system not in VALID_RATING_SYSTEMS:
-            return jsonify({"error": "invalid system"}), 400
+            return None, (jsonify({"error": "invalid system"}), 400)
         mode = request.args.get("mode", default="all", type=str)
         if mode not in VALID_MATCH_MODES:
-            return jsonify({"error": "invalid mode"}), 400
+            return None, (jsonify({"error": "invalid mode"}), 400)
+        return (scope, system, mode), None
+
+    @bp.get("/api/public/analytics")
+    def public_analytics() -> object:
+        parsed, invalid = parse_analytics_filters()
+        if invalid is not None:
+            return invalid
+        scope, system, mode = parsed
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
@@ -272,15 +279,10 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         p2 = request.args.get("p2", "").strip().lower()
         if not p1 or not p2 or p1 == p2:
             return jsonify({"error": "two distinct player names required"}), 400
-        scope = request.args.get("scope", default="all", type=str)
-        if scope not in VALID_SCOPES:
-            return jsonify({"error": "invalid scope"}), 400
-        system = request.args.get("system", default="trueskill", type=str)
-        if system not in VALID_RATING_SYSTEMS:
-            return jsonify({"error": "invalid system"}), 400
-        mode = request.args.get("mode", default="all", type=str)
-        if mode not in VALID_MATCH_MODES:
-            return jsonify({"error": "invalid mode"}), 400
+        parsed, invalid = parse_analytics_filters()
+        if invalid is not None:
+            return invalid
+        scope, system, mode = parsed
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:

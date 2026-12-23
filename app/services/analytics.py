@@ -18,7 +18,13 @@ from services.domain_models import (
     validate_rating_system,
     validate_scope,
 )
-from services.elo import EloHistoryEntry, _team_rating, elo_total, replay_elo_history
+from services.elo import (
+    EloHistoryEntry,
+    elo_expected_score,
+    elo_total,
+    replay_elo_history,
+    team_elo_rating,
+)
 from services.match_history import _record_match_key
 
 TOSS_UP_EPSILON = 1e-6
@@ -85,8 +91,12 @@ def _exposed(rating: trueskill.Rating) -> float:
     return float(rating.mu - 3.0 * rating.sigma)
 
 
-def _elo_expected(r1: float, r2: float) -> float:
-    return 1.0 / (1.0 + 10.0 ** ((r2 - r1) / 400.0))
+def _has_valid_lineups(record: Mapping[str, object]) -> bool:
+    raw_t1 = record.get("team1", [])
+    raw_t2 = record.get("team2", [])
+    if not isinstance(raw_t1, Sequence) or not isinstance(raw_t2, Sequence):
+        return False
+    return len(raw_t1) == len(raw_t2) and len(raw_t1) in {1, 2}
 
 
 def _enrich_matches(
@@ -96,8 +106,12 @@ def _enrich_matches(
     system: RatingSystem,
     mode: MatchMode,
 ) -> list[_EnrichedMatch]:
-    active_all = [r for r in all_records if r.get("status", "active") == "active"]
-    active_scoped = [r for r in scoped_records if r.get("status", "active") == "active"]
+    active_all = [
+        r for r in all_records if r.get("status", "active") == "active" and _has_valid_lineups(r)
+    ]
+    active_scoped = [
+        r for r in scoped_records if r.get("status", "active") == "active" and _has_valid_lineups(r)
+    ]
 
     elo_entries_by_index: list[EloHistoryEntry] | None = None
     if system == "elo":
@@ -151,9 +165,9 @@ def _enrich_matches(
                 if name in elo_entry.snapshots
             }
             if len(before_elo) == len(participants):
-                r1 = _team_rating(before_elo, team1)
-                r2 = _team_rating(before_elo, team2)
-                team1_prob = _elo_expected(r1, r2)
+                r1 = team_elo_rating(before_elo, team1)
+                r2 = team_elo_rating(before_elo, team2)
+                team1_prob = elo_expected_score(r1, r2)
             else:
                 team1_prob = 0.5
             for name in participants:

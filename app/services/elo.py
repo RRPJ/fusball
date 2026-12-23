@@ -29,7 +29,7 @@ def elo_total(rating: EloRating) -> float:
     return (rating[0] + rating[1]) / 2.0
 
 
-def _team_rating(ratings: Mapping[str, EloRating], team: Sequence[str]) -> float:
+def team_elo_rating(ratings: Mapping[str, EloRating], team: Sequence[str]) -> float:
     if len(team) == 1:
         offense, defense = ratings[team[0]]
         return (offense + defense) / 2.0
@@ -37,6 +37,10 @@ def _team_rating(ratings: Mapping[str, EloRating], team: Sequence[str]) -> float
         # Internal doubles order is offense-first: [offense, defense].
         return (ratings[team[0]][0] + ratings[team[1]][1]) / 2.0
     raise ValueError("only singles or doubles teams are supported")
+
+
+def elo_expected_score(rating1: float, rating2: float) -> float:
+    return 1.0 / (1.0 + 10.0 ** ((rating2 - rating1) / 400.0))
 
 
 def calculate_elo_update(
@@ -50,9 +54,9 @@ def calculate_elo_update(
     if len(team1) != len(team2) or len(team1) not in {1, 2}:
         raise ValueError("only balanced singles or doubles matches are supported")
 
-    r1 = _team_rating(ratings, team1)
-    r2 = _team_rating(ratings, team2)
-    expected1 = 1.0 / (1.0 + 10.0 ** ((r2 - r1) / 400.0))
+    r1 = team_elo_rating(ratings, team1)
+    r2 = team_elo_rating(ratings, team2)
+    expected1 = elo_expected_score(r1, r2)
 
     if score1 > score2:
         actual1 = 1.0

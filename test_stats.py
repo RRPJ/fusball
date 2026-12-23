@@ -188,6 +188,29 @@ class AnalyticsOverviewTests(unittest.TestCase):
         self.assertEqual(len(month_res["volume"]["buckets"]), 2)
         self.assertEqual(len(quarter_res["volume"]["buckets"]), 1)
 
+    def test_malformed_record_does_not_stall_elo_scoping(self) -> None:
+        valid = _make_history(
+            [
+                ("2026-01-01T10:00:00.000000Z", ["alice"], ["bob"], 5, 1, "active"),
+                ("2026-01-03T10:00:00.000000Z", ["alice"], ["bob"], 5, 2, "active"),
+            ]
+        )
+        malformed = {
+            "id": "2026-01-02T10:00:00.000000Z_bad",
+            "timestamp": "2026-01-02T10:00:00.000000Z",
+            "team1": ["alice", "carol"],
+            "team2": ["bob"],
+            "winner": ["alice", "carol"],
+            "score1": 5,
+            "score2": 0,
+            "players": [],
+            "status": "active",
+        }
+        mixed = [valid[0], malformed, valid[1]]
+        elo_res = build_analytics_from_records(mixed, mixed, scope="all", system="elo", mode="all")
+        self.assertEqual(elo_res["overview"]["total_matches"], 2)
+        self.assertEqual(len(elo_res["trajectories"]["series"]["alice"]), 2)
+
 
 class AnalyticsTrajectoryAndBreakdownTests(unittest.TestCase):
     def test_trajectories_have_no_10_match_cap_and_use_exposed_trueskill_or_int_elo(self) -> None:
@@ -805,13 +828,18 @@ class StatsBrowserRegressionTests(unittest.TestCase):
         <script>
         const PAYLOADS = {json.dumps(payloads)};
         let failNext = false;
+        let failNextH2H = false;
         window.fetch = async (url) => {{
+          if (String(url).includes('/api/public/h2h')) {{
+            if (failNextH2H) {{
+              failNextH2H = false;
+              return {{ok: false, status: 503, json: async () => ({{error: 'h2h unavailable'}})}};
+            }}
+            return {{ok: true, json: async () => PAYLOADS.h2h}};
+          }}
           if (failNext) {{
             failNext = false;
             return {{ok: false, status: 503, json: async () => ({{error: 'store unavailable'}})}};
-          }}
-          if (String(url).includes('/api/public/h2h')) {{
-            return {{ok: true, json: async () => PAYLOADS.h2h}};
           }}
           if (String(url).includes('mode=singles')) {{
             return {{ok: true, json: async () => PAYLOADS.singles_elo}};
@@ -829,8 +857,12 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             const eloBtn = document.querySelector('[data-system="elo"]');
             const eloActive = eloBtn.getAttribute('aria-pressed') === 'true';
             const modeNoteVisible = !document.getElementById('trajectoryModeNote').hidden;
-            const aliceChip = document.querySelector('[data-pick-player="alice"]');
-            const aliceChipSelected = aliceChip?.classList.contains('selected');
+            const selectedChips = document.querySelectorAll('.player-chip.selected').length;
+            const polylines = document.querySelectorAll('#trajectoryChart polyline').length;
+            const dedupedPlayers = selectedChips === 2 && polylines === 2;
+            const thAriaSort = Boolean(document.querySelector('#breakdownTable th[aria-sort]'));
+            const btnSortEl = document.querySelector('#breakdownTable button[aria-sort]');
+            const btnAriaSort = Boolean(btnSortEl);
             const h2hText = document.getElementById('h2hResult').textContent;
             const h2hRendered = h2hText.includes('As opponents');
             const noOverflow = document.documentElement.scrollWidth <= window.innerWidth;
@@ -840,13 +872,25 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             const notableText = document.getElementById('notableList').textContent;
             const shutoutRendered = notableText.includes('Carol + Alice');
 
+            // Trigger H2H failure -> stale H2H cleared + H2H Retry shown, then Retry recovers
+            failNextH2H = true;
+            document.getElementById('h2hSwapBtn').click();
+            await new Promise(r => setTimeout(r, 80));
+            const h2hCleared = document.getElementById('h2hResult').innerHTML === '';
+            const h2hErrShown = !document.getElementById('h2hError').hidden;
+            const h2hRetryShown = !document.getElementById('h2hRetryBtn').hidden;
+            document.getElementById('h2hRetryBtn').click();
+            await new Promise(r => setTimeout(r, 80));
+            const h2hAfterRetry = document.getElementById('h2hResult').textContent;
+            const h2hRecovered = h2hAfterRetry.includes('As opponents');
+
             // Switch to singles mode -> Duos note must appear
             document.querySelector('[data-mode="singles"]').click();
             await new Promise(r => setTimeout(r, 80));
             const duosText = document.getElementById('duosContainer').textContent;
             const singlesNote = duosText.includes('singles matches only');
 
-            // Trigger error -> Retry button & error banner appear
+            // Trigger analytics error -> Retry button & error banner appear
             failNext = true;
             document.querySelector('[data-mode="doubles"]').click();
             await new Promise(r => setTimeout(r, 80));
@@ -854,11 +898,15 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             const retryHidden = document.getElementById('statsRetryBtn').hidden;
             const errorShown = !errHidden && !retryHidden;
 
-            const ok = hasSvgs && eloActive && modeNoteVisible && aliceChipSelected &&
-              h2hRendered && noOverflow && shutoutRendered && singlesNote && errorShown;
+            const ok = hasSvgs && eloActive && modeNoteVisible && dedupedPlayers &&
+              thAriaSort && !btnAriaSort && h2hRendered && noOverflow &&
+              shutoutRendered && h2hCleared && h2hErrShown && h2hRetryShown &&
+              h2hRecovered && singlesNote && errorShown;
             window.parent.postMessage(ok ? 'pass' : JSON.stringify({{
-              hasSvgs, eloActive, modeNoteVisible, aliceChipSelected,
-              h2hRendered, noOverflow, shutoutRendered, singlesNote, errorShown,
+              hasSvgs, eloActive, modeNoteVisible, dedupedPlayers,
+              thAriaSort, btnAriaSort, h2hRendered, noOverflow,
+              shutoutRendered, h2hCleared, h2hErrShown, h2hRetryShown,
+              h2hRecovered, singlesNote, errorShown,
               scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth
             }}), '*');
           }} catch (err) {{
@@ -873,7 +921,9 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             html = Path(directory) / "stats.html"
             html.write_text(page, encoding="utf-8")
             env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
-            query = "?system=elo&scope=all&mode=doubles&player=alice&h2h1=alice&h2h2=bob"
+            query = (
+                "?system=elo&scope=all&mode=doubles" "&players=alice,alice,bob&h2h1=alice&h2h2=bob"
+            )
             for width in (390, 1280):
                 with self.subTest(width=width):
                     wrapper = Path(directory) / f"wrapper-{width}.html"

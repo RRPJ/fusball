@@ -287,11 +287,11 @@
 .sort-th:hover {
   background: #dfd0b2;
 }
-.sort-th[aria-sort="descending"]::after {
+th[aria-sort="descending"] .sort-th::after {
   content: "▼";
   font-size: .65rem;
 }
-.sort-th[aria-sort="ascending"]::after {
+th[aria-sort="ascending"] .sort-th::after {
   content: "▲";
   font-size: .65rem;
 }
@@ -376,6 +376,13 @@
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 12px;
+}
+.h2h-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .select-field {
   display: flex;

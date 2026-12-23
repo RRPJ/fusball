@@ -209,7 +209,10 @@
               <select id="h2hP2" aria-label="Head-to-head player 2"></select>
             </label>
           </div>
-          <div id="h2hStatus" class="sub" role="status" aria-live="polite"></div>
+          <div class="h2h-status-bar">
+            <div id="h2hStatus" class="sub" role="status" aria-live="polite"></div>
+            <button id="h2hRetryBtn" class="btn small" type="button" hidden>Retry</button>
+          </div>
           <div id="h2hError" class="error-banner" role="alert" hidden></div>
           <div id="h2hResult" class="h2h-grid"></div>
         </div>
