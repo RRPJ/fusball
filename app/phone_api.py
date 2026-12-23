@@ -104,9 +104,11 @@ def _compute_asset_version(app: Flask) -> str:
         "css/phone.css",
         "css/phone-gazette.css",
         "css/public.css",
+        "css/stats.css",
         "js/login.js",
         "js/phone.js",
         "js/public.js",
+        "js/stats.js",
     ):
         asset_path = static_folder / relative_path
         try:
@@ -372,6 +374,10 @@ def create_app(
     @app.get("/")
     def root() -> object:
         return render_template("public.html", auth_mode=auth_mode, asset_version=asset_version)
+
+    @app.get("/stats")
+    def stats_view() -> object:
+        return render_template("stats.html", auth_mode=auth_mode, asset_version=asset_version)
 
     return app
 

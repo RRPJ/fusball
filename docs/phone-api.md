@@ -25,6 +25,9 @@ default.
 ## Browser Routes
 
 - `GET /` renders the public leaderboard for anonymous and signed-in visitors.
+- `GET /stats` renders the public read-only **Stats** page for anonymous and
+  signed-in visitors, with `<meta name="robots" content="noindex, nofollow">`
+  and zero-dependency interactive SVG charts.
 - `GET /phone` renders the operator UI.
 - `GET /login` renders the Clerk sign-in page only in strict `clerk` mode. In
   other modes it redirects to `/phone`.
@@ -78,6 +81,39 @@ snapshot for the active rating system the leaderboard is explicitly
 unavailable. Retry or reconnect to refresh. Cached profiles are never
 displayed. The strict-mode phone link opens `/login?next=/phone`;
 compatibility modes link to `/phone`.
+
+## Public Stats (`/stats`)
+
+The public **Stats** page at `GET /stats` is accessible in every auth mode
+(`legacy`, `hybrid`, `clerk`) without credentials, linked from `/`, `/phone`,
+and inline **Player profiles** (`/stats?player=<player_id>`). It uses two
+allowlisted public endpoints that always set `X-Robots-Tag: noindex, nofollow`,
+exclude voided matches, omit private actor/audit/version/idempotency metadata,
+return `400` on invalid parameters, and return `503` when the write store is
+unavailable:
+
+- `GET /api/public/analytics?scope=<scope>&system=<system>&mode=<mode>`:
+  validates `scope` in `{all, this_quarter, this_month, this_week}`, `system`
+  in `{trueskill, elo}`, and `mode` in `{all, singles, doubles}`. Returns
+  league overview KPIs (including pre-match prediction accuracy excluding exact
+  50/50 toss-ups), time-bucketed match volume (`day`/`week`/`month`), scoreline
+  distribution, UTC match timestamps for client-side local-timezone play
+  rhythm, full-history chronological rating trajectories (TrueSkill exposed
+  level `mu - 3*sigma` or integer-rounded Elo), sortable player breakdown rows
+  with doubles Offense/Defense splits, qualifying Top Doubles Duos (including
+  Duo Synergy) and Top Rivalries (min 3 matches), positive-only Hall of Records
+  awards (min 5 matches for player rate awards), and Notable Matches tabs
+  (`latest`, `upsets`, `swings`, `thrillers`, `shutouts`) with doubles teams in
+  human-facing `Defense + Offense` order.
+- `GET /api/public/h2h?p1=<id>&p2=<id>&scope=<scope>&system=<system>&mode=<mode>`:
+  requires two distinct player identifiers (`400` otherwise) and returns safe
+  public head-to-head opponent and doubles-partner aggregates plus recent
+  meetings in `Defense + Offense` order.
+
+Unlike `/`, `/stats` does not cache snapshots in `localStorage`; network or API
+failures show an inline error banner with a Retry control. Active filters and
+key selections synchronize to URL query parameters (`system`, `scope`, `mode`,
+`player`/`players`, `series`, `h2h1`, `h2h2`, `tab`).
 
 ## Authentication
 

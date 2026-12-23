@@ -10,6 +10,7 @@ from typing import Sequence
 from services.domain_models import (
     EloRating,
     MatchLifecycleResult,
+    MatchMode,
     MatchWriteResult,
     PlayerRating,
     RatingSystem,
@@ -101,6 +102,26 @@ class HistoryRepository(ABC):
 
     @abstractmethod
     def query_rating_snapshots(self, player: str, n: int = 10) -> list[dict]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def query_analytics(
+        self,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def query_public_h2h(
+        self,
+        p1: str,
+        p2: str,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
         raise NotImplementedError
 
 
