@@ -2589,19 +2589,46 @@
       const managedAuthPanel = document.getElementById('managedAuthPanel');
       const status = document.getElementById('managedAuthStatus');
       const clerkSignInNode = document.getElementById('clerkSignIn');
+      const clerkUserButtonNode = document.getElementById('clerkUserButton');
+      const returnPath = `${window.location.pathname}${window.location.search}`;
+      let mountedAuthUi = null;
+      let activeSessionId = null;
+      const sessionKeyFor = (session) => (session ? (session.id || 'active') : null);
       const mountSignedInUi = () => {
+        if (mountedAuthUi === 'signed-in') {
+          return;
+        }
         if (clerkSignInNode) {
+          if (mountedAuthUi === 'signed-out' && typeof Clerk.unmountSignIn === 'function') {
+            Clerk.unmountSignIn(clerkSignInNode);
+          }
           clerkSignInNode.replaceChildren();
         }
-        Clerk.mountUserButton(document.getElementById('clerkUserButton'), {
-          afterSignOutUrl: '/login',
-        });
+        if (clerkUserButtonNode) {
+          Clerk.mountUserButton(clerkUserButtonNode, {
+            afterSignOutUrl: '/login',
+          });
+        }
+        mountedAuthUi = 'signed-in';
         status.textContent = 'Signed in with managed identity.';
       };
       const mountHybridSignedOutUi = () => {
-        if (clerkSignInNode) {
-          Clerk.mountSignIn(clerkSignInNode);
+        if (mountedAuthUi === 'signed-out') {
+          return;
         }
+        if (clerkUserButtonNode) {
+          if (mountedAuthUi === 'signed-in' && typeof Clerk.unmountUserButton === 'function') {
+            Clerk.unmountUserButton(clerkUserButtonNode);
+          }
+          clerkUserButtonNode.replaceChildren();
+        }
+        if (clerkSignInNode) {
+          Clerk.mountSignIn(clerkSignInNode, {
+            fallbackRedirectUrl: returnPath,
+            signUpFallbackRedirectUrl: returnPath,
+          });
+        }
+        mountedAuthUi = 'signed-out';
         status.textContent = 'Sign in, or use transition PINs below.';
       };
       managedAuthPanel.style.display = '';
@@ -2612,11 +2639,11 @@
       }
       await Clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
       if (AUTH_MODE === 'clerk' && !Clerk.isSignedIn) {
-        const returnPath = `${window.location.pathname}${window.location.search}`;
         window.location.replace(`/login?next=${encodeURIComponent(returnPath)}`);
         return { proceed: false };
       }
       if (Clerk.isSignedIn) {
+        activeSessionId = sessionKeyFor(Clerk.session || { id: 'active' });
         mountSignedInUi();
         if (AUTH_MODE === 'clerk') {
           appContent.style.display = '';
@@ -2636,9 +2663,18 @@
           }
           if (AUTH_MODE === 'hybrid') {
             if (session) {
+              const nextSessionId = sessionKeyFor(session);
+              const sessionChanged = nextSessionId !== activeSessionId;
+              activeSessionId = nextSessionId;
               mountSignedInUi();
-              await refreshManagedIdentity(true);
+              if (sessionChanged) {
+                await refreshManagedIdentity(true);
+              }
             } else {
+              if (mountedAuthUi === 'signed-out' && activeSessionId === null) {
+                return;
+              }
+              activeSessionId = null;
               setAdminVisibility(false);
               mountHybridSignedOutUi();
             }
