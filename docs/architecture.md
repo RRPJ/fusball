@@ -41,6 +41,9 @@ The phone UI is not embedded in Python:
 
 - `app/templates/public.html` and `app/static/js/public.js` render the public
   leaderboard and profiles at `/`.
+- `app/templates/stats.html`, `app/static/css/stats.css`, and
+  `app/static/js/stats.js` render the public **Stats** page at `/stats` with
+  zero-dependency interactive SVG charts.
 - `app/templates/phone.html` renders `/phone`.
 - `app/templates/login.html` renders `/login` in strict Clerk mode.
 - `app/static/css/public.css` styles the public leaderboard and profiles;
@@ -88,15 +91,15 @@ Auth modes are:
   managed actor resolves.
 - `clerk`: Clerk-only; legacy credential headers are ignored.
 
-`/`, `/phone`, `/login`, and static assets are browser resources rather than
+`/`, `/stats`, `/phone`, `/login`, and static assets are browser resources rather than
 authorization boundaries. In strict mode `/phone` initially renders the Clerk
 bootstrap state; client JavaScript redirects an anonymous visitor to
 `/login?next=/phone`. `/login` accepts only a safe local `next` path. All API
 authorization is enforced again on the server. `GET /api/health` and the
-allowlisted `/api/public/` leaderboard, statistics, and profile reads are public
-in every auth mode, even with PINs. The existing read endpoints retain their
-contracts and policies. Other compatibility-mode reads can already be public
-when no read protection is configured.
+allowlisted `/api/public/` leaderboard, statistics, profile, analytics, and H2H
+reads are public in every auth mode, even with PINs. The existing read endpoints
+retain their contracts and policies. Other compatibility-mode reads can already
+be public when no read protection is configured.
 
 Admin routes always require a managed actor with the `admin` role; a legacy
 shared credential does not grant match-correction access.
@@ -219,6 +222,7 @@ that distinction.
 
 - `app/services/match_service.py`: odds, rating updates, lineup balancing
 - `app/services/elo.py`: pure positional margin-of-victory Elo calculation and active-history replay
+- `app/services/analytics.py`: pure public **Stats** and 2-player H2H aggregation over active match records
 - `app/services/match_history.py`: history queries and deterministic replay
 - `app/services/match_log.py`: local text log
 - `app/services/phone_write_store.py`: Neon and shelve adapters

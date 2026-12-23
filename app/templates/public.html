@@ -13,7 +13,8 @@
       <a class="brand" href="/" aria-label="Fusball leaderboard home"><span class="brand-mark" aria-hidden="true">F</span><span>Fusball <small>Matchday Gazette</small></span></a>
       <nav aria-label="Main navigation">
         <a class="current-page" href="/" aria-current="page">Leaderboard</a>
-      <a class="public-phone-link" href="{{ '/login?next=/phone' if auth_mode == 'clerk' else '/phone' }}">Open phone app{% if auth_mode == 'clerk' %} / sign in{% endif %}</a>
+        <a href="/stats">Stats</a>
+        <a class="public-phone-link" href="{{ '/login?next=/phone' if auth_mode == 'clerk' else '/phone' }}">Open phone app{% if auth_mode == 'clerk' %} / sign in{% endif %}</a>
       </nav>
     </header>
     <main>

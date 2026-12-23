@@ -14,14 +14,21 @@ from uuid import uuid4
 import trueskill
 from odds import playerLevel
 
+from services.analytics import (
+    build_analytics_from_records,
+    build_public_h2h_from_records,
+)
 from services.domain_models import (
     EloRating,
     MatchLifecycleResult,
+    MatchMode,
     MatchRecord,
     MatchWriteResult,
     PlayerRating,
     RatingSystem,
+    validate_match_mode,
     validate_rating_system,
+    validate_scope,
 )
 from services.elo import replay_elo_from_records
 from services.match_history import (
@@ -323,6 +330,46 @@ class ShelveWriteStore(BaseWriteStore):
 
     def query_rating_snapshots(self, player: str, n: int = 10) -> list[dict]:
         return shelve_query_rating_snapshots(self.db_dir, player, n)
+
+    def _active_shelve_records(self) -> list[MatchRecord]:
+        records = self._all_history_records()
+        return [
+            records[match_id]
+            for match_id in sorted(records)
+            if records[match_id].get("status", "active") == "active"
+        ]
+
+    def query_analytics(
+        self,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
+        validate_scope(scope)
+        validate_rating_system(system)
+        validate_match_mode(mode)
+        all_records = self._active_shelve_records()
+        scoped_records = records_in_scope(all_records, scope)
+        return build_analytics_from_records(
+            all_records, scoped_records, scope=scope, system=system, mode=mode
+        )
+
+    def query_public_h2h(
+        self,
+        p1: str,
+        p2: str,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
+        validate_scope(scope)
+        validate_rating_system(system)
+        validate_match_mode(mode)
+        all_records = self._active_shelve_records()
+        scoped_records = records_in_scope(all_records, scope)
+        return build_public_h2h_from_records(
+            all_records, scoped_records, p1, p2, scope=scope, system=system, mode=mode
+        )
 
     def list_match_events(self, match_id: str) -> list[dict[str, object]]:
         if not any(self.db_dir.glob("match_events*")):
@@ -1118,6 +1165,38 @@ class NeonWriteStore(BaseWriteStore):
 
     def query_rating_snapshots(self, player: str, n: int = 10) -> list[dict]:
         return query_rating_snapshots_from_records(self._history_records(), player, n)
+
+    def query_analytics(
+        self,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
+        validate_scope(scope)
+        validate_rating_system(system)
+        validate_match_mode(mode)
+        all_records = self._history_records()
+        scoped_records = records_in_scope(all_records, scope)
+        return build_analytics_from_records(
+            all_records, scoped_records, scope=scope, system=system, mode=mode
+        )
+
+    def query_public_h2h(
+        self,
+        p1: str,
+        p2: str,
+        scope: str = "all",
+        system: RatingSystem = "trueskill",
+        mode: MatchMode = "all",
+    ) -> dict[str, object]:
+        validate_scope(scope)
+        validate_rating_system(system)
+        validate_match_mode(mode)
+        all_records = self._history_records()
+        scoped_records = records_in_scope(all_records, scope)
+        return build_public_h2h_from_records(
+            all_records, scoped_records, p1, p2, scope=scope, system=system, mode=mode
+        )
 
     def list_match_events(self, match_id: str) -> list[dict[str, object]]:
         with self._connect() as conn:

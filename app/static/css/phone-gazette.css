@@ -28,6 +28,12 @@ body.phone-page {
   letter-spacing: .04em;
   text-transform: uppercase;
 }
+.phone-masthead-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
 .phone-masthead a {
   color: #694313;
   padding: 12px 0;

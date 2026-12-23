@@ -10,13 +10,26 @@ PlayerName = str
 PlayerRating = tuple[trueskill.Rating, trueskill.Rating]
 EloRating = tuple[float, float]
 LeaderboardScope = Literal["all", "this_quarter", "this_month", "this_week"]
+VALID_SCOPES = frozenset({"all", "this_quarter", "this_month", "this_week"})
 RatingSystem = Literal["trueskill", "elo"]
 VALID_RATING_SYSTEMS = frozenset({"trueskill", "elo"})
+MatchMode = Literal["all", "singles", "doubles"]
+VALID_MATCH_MODES = frozenset({"all", "singles", "doubles"})
+
+
+def validate_scope(scope: str) -> None:
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"unsupported scope: {scope}")
 
 
 def validate_rating_system(system: str) -> None:
     if system not in VALID_RATING_SYSTEMS:
         raise ValueError(f"unsupported rating system: {system}")
+
+
+def validate_match_mode(mode: str) -> None:
+    if mode not in VALID_MATCH_MODES:
+        raise ValueError(f"unsupported match mode: {mode}")
 
 
 class RatingPayload(TypedDict):

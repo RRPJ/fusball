@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Stats | Fusball</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/public.css') }}?v={{ asset_version }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/stats.css') }}?v={{ asset_version }}">
+</head>
+<body>
+  <div class="page stats-page">
+    <header class="masthead">
+      <a class="brand" href="/" aria-label="Fusball leaderboard home"><span class="brand-mark" aria-hidden="true">F</span><span>Fusball <small>Matchday Gazette</small></span></a>
+      <nav aria-label="Main navigation">
+        <a href="/">Leaderboard</a>
+        <a class="current-page" href="/stats" aria-current="page">Stats</a>
+        <a class="public-phone-link" href="{{ '/login?next=/phone' if auth_mode == 'clerk' else '/phone' }}">Open phone app{% if auth_mode == 'clerk' %} / sign in{% endif %}</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero stats-hero" aria-labelledby="stats-title">
+        <p class="eyebrow">The matchday gazette <span aria-hidden="true">✦</span> Stats</p>
+        <h1 id="stats-title">League statistics</h1>
+        <p>Match activity, rating trajectories, positional splits, doubles chemistry, head-to-head rivalries, and the Hall of Records — all drawn from active match history.</p>
+        <span class="hero-note">Public read-only analytics</span>
+      </section>
+
+      <nav class="jump-nav" aria-label="Stats sections">
+        <a href="#overview" data-section-link="overview" class="active">Overview</a>
+        <a href="#players" data-section-link="players">Players</a>
+        <a href="#duos-rivalries" data-section-link="duos-rivalries">Duos &amp; Rivalries</a>
+        <a href="#records" data-section-link="records">Records</a>
+      </nav>
+
+      <section class="standings filter-bar" aria-label="Global analytics filters">
+        <div class="filter-grid">
+          <div>
+            <div class="filter-label" id="stats-system-label">Rating system</div>
+            <div class="row filter-row" role="group" aria-labelledby="stats-system-label">
+              <button class="btn sort" type="button" data-system="trueskill">TrueSkill</button>
+              <button class="btn sort" type="button" data-system="elo">Elo</button>
+            </div>
+          </div>
+          <div>
+            <div class="filter-label" id="stats-scope-label">Time period</div>
+            <div class="row filter-row" role="group" aria-labelledby="stats-scope-label">
+              <button class="btn sort" type="button" data-scope="all">All</button>
+              <button class="btn sort" type="button" data-scope="this_quarter">This quarter</button>
+              <button class="btn sort" type="button" data-scope="this_month">This month</button>
+              <button class="btn sort" type="button" data-scope="this_week">This week</button>
+            </div>
+          </div>
+          <div>
+            <div class="filter-label" id="stats-mode-label">Match mode</div>
+            <div class="row filter-row" role="group" aria-labelledby="stats-mode-label">
+              <button class="btn sort" type="button" data-mode="all">All</button>
+              <button class="btn sort" type="button" data-mode="singles">Singles</button>
+              <button class="btn sort" type="button" data-mode="doubles">Doubles</button>
+            </div>
+          </div>
+        </div>
+        <div class="status-bar">
+          <div id="statsStatus" class="muted" role="status" aria-live="polite">Loading stats...</div>
+          <button id="statsRetryBtn" class="btn small" type="button" hidden>Retry</button>
+        </div>
+        <div id="statsError" class="error-banner" role="alert" hidden></div>
+      </section>
+
+      <!-- Pillar 1: Overview & Activity -->
+      <section id="overview" class="standings stats-section" aria-labelledby="overview-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Pillar I · League pulse</p>
+            <h2 id="overview-heading">Overview <span>/ Activity &amp; predictability</span></h2>
+          </div>
+          <p>Headline league totals, scoreline balance, and match rhythm in your local timezone.</p>
+        </div>
+
+        <div id="kpiGrid" class="kpi-grid" aria-live="polite"></div>
+
+        <div class="charts-grid">
+          <article class="chart-card">
+            <header class="chart-header">
+              <div>
+                <h3>Match volume over time</h3>
+                <p id="volumeSubtitle" class="sub">Matches grouped by time period.</p>
+              </div>
+            </header>
+            <div id="volumeChart" class="chart-stage"></div>
+          </article>
+
+          <article class="chart-card">
+            <header class="chart-header">
+              <div>
+                <h3>Scoreline distribution</h3>
+                <p class="sub">Share of matches finishing 5-0 through 5-4.</p>
+              </div>
+            </header>
+            <div id="scorelineChart" class="chart-stage"></div>
+          </article>
+        </div>
+
+        <article class="chart-card chart-card-wide">
+          <header class="chart-header">
+            <div>
+              <h3>Play rhythm</h3>
+              <p id="rhythmSubtitle" class="sub">Match activity by day of week and hour in your local timezone.</p>
+            </div>
+          </header>
+          <div id="rhythmChart" class="chart-stage"></div>
+        </article>
+      </section>
+
+      <!-- Pillar 2: Rating Progression & Player Breakdown -->
+      <section id="players" class="standings stats-section" aria-labelledby="players-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Pillar II · Progression &amp; splits</p>
+            <h2 id="players-heading">Players <span>/ Trajectories &amp; breakdown</span></h2>
+          </div>
+          <p>Compare chronological rating curves (1–5 players) and inspect positional win rates.</p>
+        </div>
+
+        <article class="chart-card chart-card-wide">
+          <header class="chart-header trajectory-header">
+            <div>
+              <h3>Rating trajectory</h3>
+              <p id="trajectoryCaption" class="sub">Chronological unified rating across every in-scope match.</p>
+            </div>
+            <div class="row" role="group" aria-label="Rating series">
+              <button class="btn small sort" type="button" data-series="total">Total</button>
+              <button class="btn small sort" type="button" data-series="offense">Offense</button>
+              <button class="btn small sort" type="button" data-series="defense">Defense</button>
+            </div>
+          </header>
+          <div id="trajectoryModeNote" class="info-note" hidden></div>
+          <div class="player-picker-bar">
+            <span id="playerPickerCount" class="sub">Select 1–5 players</span>
+            <div id="playerPicker" class="player-chips" role="group" aria-label="Select players for rating chart"></div>
+          </div>
+          <div id="trajectoryChart" class="chart-stage trajectory-stage"></div>
+        </article>
+
+        <div class="subsection-head">
+          <h3>Player breakdown</h3>
+          <p class="sub">Click any column header to sort. Doubles splits separate Offense and Defense slots.</p>
+        </div>
+        <div class="table-scroll">
+          <table id="breakdownTable" class="stats-table" aria-label="Player breakdown">
+            <thead>
+              <tr>
+                <th><button type="button" class="sort-th" data-sort="name">Player</button></th>
+                <th><button type="button" class="sort-th" data-sort="games">Games</button></th>
+                <th><button type="button" class="sort-th" data-sort="wins">W–L</button></th>
+                <th><button type="button" class="sort-th" data-sort="win_rate">Win %</button></th>
+                <th><button type="button" class="sort-th" data-sort="avg_goal_diff">Avg GD</button></th>
+                <th><button type="button" class="sort-th" data-sort="doubles_offense">Doubles Off</button></th>
+                <th><button type="button" class="sort-th" data-sort="doubles_defense">Doubles Def</button></th>
+                <th><button type="button" class="sort-th" data-sort="singles">1v1 / 2v2</button></th>
+                <th><button type="button" class="sort-th" data-sort="shutouts_won">5-0 / 0-5</button></th>
+                <th><button type="button" class="sort-th" data-sort="clutch_wins">Clutch 5-4</button></th>
+                <th><button type="button" class="sort-th" data-sort="peak_rating">Peak</button></th>
+              </tr>
+            </thead>
+            <tbody id="breakdownBody">
+              <tr><td colspan="11">Loading player breakdown...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Pillar 3: Duos, Rivalries & H2H Explorer -->
+      <section id="duos-rivalries" class="standings stats-section" aria-labelledby="duos-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Pillar III · Chemistry &amp; matchups</p>
+            <h2 id="duos-heading">Duos &amp; Rivalries <span>/ Partnerships &amp; H2H</span></h2>
+          </div>
+          <p>Doubles partnerships, recurring rivalries (min 3 matches), and interactive head-to-head lookup.</p>
+        </div>
+
+        <div class="subsection-head">
+          <h3>Top doubles duos</h3>
+          <p class="sub">Minimum 3 matches together. Synergy compares actual win rate against average pre-match expected win probability.</p>
+        </div>
+        <div id="duosContainer"></div>
+
+        <div class="subsection-head">
+          <h3>Top rivalries</h3>
+          <p class="sub">Minimum 3 meetings as opponents. Select any matchup to inspect full H2H details below.</p>
+        </div>
+        <div id="rivalriesContainer" class="cards-three"></div>
+
+        <div class="subsection-head">
+          <h3>Head-to-head explorer</h3>
+          <p class="sub">Compare any two players both as opponents and as doubles partners within the active filters.</p>
+        </div>
+        <div class="h2h-explorer">
+          <div class="h2h-controls">
+            <label class="select-field">
+              <span>Player 1</span>
+              <select id="h2hP1" aria-label="Head-to-head player 1"></select>
+            </label>
+            <button id="h2hSwapBtn" class="btn small" type="button" title="Swap players">Swap</button>
+            <label class="select-field">
+              <span>Player 2</span>
+              <select id="h2hP2" aria-label="Head-to-head player 2"></select>
+            </label>
+          </div>
+          <div class="h2h-status-bar">
+            <div id="h2hStatus" class="sub" role="status" aria-live="polite"></div>
+            <button id="h2hRetryBtn" class="btn small" type="button" hidden>Retry</button>
+          </div>
+          <div id="h2hError" class="error-banner" role="alert" hidden></div>
+          <div id="h2hResult" class="h2h-grid"></div>
+        </div>
+      </section>
+
+      <!-- Pillar 4: Hall of Records & Notable Matches -->
+      <section id="records" class="standings stats-section" aria-labelledby="records-heading">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Pillar IV · Honors &amp; ledger</p>
+            <h2 id="records-heading">Records <span>/ Hall of Records &amp; notable matches</span></h2>
+          </div>
+          <p>Positive superlatives within active filters and standout matches rendered in table order (Defense + Offense).</p>
+        </div>
+
+        <div class="subsection-head">
+          <h3>Hall of Records</h3>
+          <p class="sub">Rate awards require at least 5 qualifying matches; sample sizes are shown on every card.</p>
+        </div>
+        <div id="recordsGrid" class="records-grid"></div>
+
+        <div class="subsection-head notable-head">
+          <div>
+            <h3>Notable matches</h3>
+            <p class="sub">Doubles teams are shown in human-facing Defense + Offense order with pre-match win odds and rating deltas.</p>
+          </div>
+          <div class="row" role="tablist" aria-label="Notable matches filter">
+            <button class="btn small sort" type="button" role="tab" data-notable-tab="latest">Latest</button>
+            <button class="btn small sort" type="button" role="tab" data-notable-tab="upsets">Biggest Upsets</button>
+            <button class="btn small sort" type="button" role="tab" data-notable-tab="swings">Biggest Swings</button>
+            <button class="btn small sort" type="button" role="tab" data-notable-tab="thrillers">Thrillers (5-4)</button>
+            <button class="btn small sort" type="button" role="tab" data-notable-tab="shutouts">Shutouts (5-0)</button>
+          </div>
+        </div>
+        <div id="notableList" class="notable-list"></div>
+      </section>
+    </main>
+
+    <footer>Fusball <span aria-hidden="true">✦</span> The matchday gazette · Stats</footer>
+  </div>
+
+  <div id="chartTooltip" class="chart-tooltip" role="tooltip" hidden></div>
+  <script src="{{ url_for('static', filename='js/stats.js') }}?v={{ asset_version }}" defer></script>
+</body>
+</html>
