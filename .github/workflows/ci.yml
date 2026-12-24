@@ -27,11 +27,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Lint
-        run: ruff check app api test_*.py scripts
-
-      - name: Format check
-        run: black --check app api test_*.py scripts
+      - name: Lint and format check
+        run: python scripts/check.py lint
 
   regression:
     runs-on: ubuntu-latest
@@ -54,9 +51,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run smoke and regression suites
-        run: |
-          python scripts/smoke_check.py
-          python -m unittest test_public_leaderboard.py test_stats.py test_phone_browser.py test_phone_api.py test_match_flow.py test_integration.py test_neon_store.py test_neon_migrations.py test_neon_data_safety.py test_auth.py
+        run: python scripts/check.py regression
 
   postgres-integration:
     runs-on: ubuntu-latest
