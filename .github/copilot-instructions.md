@@ -4,8 +4,9 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues. For implementation, merge,
-verification, rollout, and closure, follow `docs/agents/issue-tracker.md`.
+Issues and specs are tracked in GitHub Issues. Before creating, updating, or
+closing issues—and for implementation, merge, verification, rollout, and
+closure—follow `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
