@@ -609,6 +609,53 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
                 cur.execute("SELECT COUNT(*) FROM player_events")
                 self.assertEqual(cur.fetchone()[0], 0)
 
+    def test_public_analytics_and_h2h_exclude_voided_matches_and_private_fields(self) -> None:
+        import json
+
+        store = NeonWriteStore(self.database_url)
+        store.add_player("carol")
+        store.add_player("dave")
+        store.submit_match(
+            ["alice", "carol"],
+            ["bob", "dave"],
+            5,
+            0,
+            source="test",
+            actor_subject="user_clerk_private",
+            idempotency_key="analytics-neon-1",
+        )
+        voided = store.submit_match(
+            ["alice"],
+            ["bob"],
+            0,
+            5,
+            source="test",
+            actor_subject="user_clerk_private",
+            idempotency_key="analytics-neon-void",
+        )
+        store.change_match_status(
+            voided["match_id"],
+            "voided",
+            "user_admin_private",
+            "Voided for analytics test",
+            "analytics-neon-void-req",
+            expected_version=1,
+        )
+
+        analytics = store.query_analytics(scope="all", system="trueskill", mode="all")
+        self.assertEqual(analytics["overview"]["total_matches"], 1)
+        self.assertEqual(analytics["notable_matches"]["shutouts"][0]["team1"], ["Carol", "Alice"])
+        serialized_analytics = json.dumps(analytics)
+        self.assertNotIn("user_clerk_private", serialized_analytics)
+        self.assertNotIn("user_admin_private", serialized_analytics)
+        self.assertNotIn("analytics-neon-1", serialized_analytics)
+
+        h2h = store.query_public_h2h("alice", "bob", scope="all", system="elo", mode="all")
+        self.assertEqual(h2h["as_opponents"]["matches"], 1)
+        self.assertEqual(h2h["as_opponents"]["p1_wins"], 1)
+        serialized_h2h = json.dumps(h2h)
+        self.assertNotIn("user_clerk_private", serialized_h2h)
+
 
 if __name__ == "__main__":
     unittest.main()

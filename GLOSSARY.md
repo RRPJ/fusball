@@ -15,3 +15,6 @@ A summary of a player's statistics and recent matches.
 
 **Rating system**:
 The scoring model used to compute player offense, defense, and total ratings (`TrueSkill` by default, or replay-computed `Elo`). *Avoid*: ranking system, algorithm, engine.
+
+**Stats**:
+The public, read-only league statistics page at `/stats` presenting overview activity, rating trajectories, player breakdowns, doubles partnerships, rivalries, head-to-head comparisons, the Hall of Records, and notable matches. *Avoid*: analytics dashboard, metrics page, reporting view.

@@ -52,7 +52,9 @@ td[colspan] { text-align: left; font-weight: 400; }
 .sub, .subvalue, .profile-meta { color: #685642; font-size: .8rem; line-height: 1.5; }
 .expand-panel { background: #f2e7d2; }
 .profile-panel { display: grid; gap: 15px; padding: 8px; }
-.profile-header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.profile-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.profile-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.profile-stats-link { display: inline-flex; align-items: center; text-decoration: none; }
 .profile-title { font: 700 1.4rem Georgia, serif; }
 .profile-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .profile-card, .trend-pill { padding: 12px; background: #fbf5e8; border: 1px solid #d2bea0; }

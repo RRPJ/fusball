@@ -5,7 +5,7 @@ from __future__ import annotations
 from string import capwords
 
 from flask import Blueprint, jsonify, request
-from services.domain_models import VALID_RATING_SYSTEMS
+from services.domain_models import VALID_MATCH_MODES, VALID_RATING_SYSTEMS, VALID_SCOPES
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
@@ -243,6 +243,56 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
                 )
             )
             return jsonify(public_profile(profile) if public_request() else profile)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    def parse_analytics_filters():
+        scope = request.args.get("scope", default="all", type=str)
+        if scope not in VALID_SCOPES:
+            return None, (jsonify({"error": "invalid scope"}), 400)
+        system = request.args.get("system", default="trueskill", type=str)
+        if system not in VALID_RATING_SYSTEMS:
+            return None, (jsonify({"error": "invalid system"}), 400)
+        mode = request.args.get("mode", default="all", type=str)
+        if mode not in VALID_MATCH_MODES:
+            return None, (jsonify({"error": "invalid mode"}), 400)
+        return (scope, system, mode), None
+
+    @bp.get("/api/public/analytics")
+    def public_analytics() -> object:
+        parsed, invalid = parse_analytics_filters()
+        if invalid is not None:
+            return invalid
+        scope, system, mode = parsed
+
+        store, error_response = ctx.resolve_write_store()
+        if error_response is not None:
+            return error_response
+        assert store is not None
+
+        try:
+            return jsonify(store.query_analytics(scope=scope, system=system, mode=mode))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @bp.get("/api/public/h2h")
+    def public_h2h() -> object:
+        p1 = request.args.get("p1", "").strip().lower()
+        p2 = request.args.get("p2", "").strip().lower()
+        if not p1 or not p2 or p1 == p2:
+            return jsonify({"error": "two distinct player names required"}), 400
+        parsed, invalid = parse_analytics_filters()
+        if invalid is not None:
+            return invalid
+        scope, system, mode = parsed
+
+        store, error_response = ctx.resolve_write_store()
+        if error_response is not None:
+            return error_response
+        assert store is not None
+
+        try:
+            return jsonify(store.query_public_h2h(p1, p2, scope=scope, system=system, mode=mode))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
