@@ -53,7 +53,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     "summary": {"streak": self.query_player_stats()[player]["streak"]},
                 }
 
-        with TemporaryDirectory(prefix=".phone-identity-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             with shelve.open(str(db_dir / "playerdb")) as players:
                 for name in ("john smith", "john  smith"):
@@ -123,7 +123,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     else None
                 )
 
-        with TemporaryDirectory(prefix=".phone-admin-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             with shelve.open(str(db_dir / "playerdb")) as players:
                 players["alice"] = (trueskill.Rating(), trueskill.Rating())
@@ -230,7 +230,7 @@ class PhoneBrowserTests(unittest.TestCase):
         if not browser:
             self.skipTest("Chromium or Microsoft Edge is required")
 
-        with TemporaryDirectory(prefix=".phone-ui-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             app = create_app(db_dir=Path(directory), operator_token="test-token")
 
             @app.after_request
@@ -314,7 +314,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 role = request.headers.get("Authorization", "").removeprefix("Bearer ")
                 return AuthActor("user_admin", "Admin", "admin") if role == "admin" else None
 
-        with TemporaryDirectory(prefix=".phone-admin-players-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             store = ShelveWriteStore(db_dir)
             for name in ("alice", "bob", "target", "idle"):
@@ -401,7 +401,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 role = request.headers.get("Authorization", "").removeprefix("Bearer ")
                 return AuthActor("user_admin", "Admin", "admin") if role == "admin" else None
 
-        with TemporaryDirectory(prefix=".phone-hybrid-auth-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             store = ShelveWriteStore(db_dir)
             store.add_player("alice")
@@ -536,7 +536,7 @@ class PhoneBrowserTests(unittest.TestCase):
             def readiness(self):
                 return dict(health_state["payload"])
 
-        with TemporaryDirectory(prefix=".phone-health-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             with shelve.open(str(db_dir / "playerdb")) as players:
                 players["alice"] = (trueskill.Rating(), trueskill.Rating())
@@ -615,7 +615,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     "missing_tables": ["player_events"],
                 }
 
-        with TemporaryDirectory(prefix=".phone-cold-health-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             app = create_app(
                 db_dir=db_dir,
@@ -787,7 +787,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     "emptyform": stat(0.0, 0, None, ""),
                 }
 
-        with TemporaryDirectory(prefix=".phone-form-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
             db_dir = Path(directory)
             with shelve.open(str(db_dir / "playerdb")) as players:
                 for name in ordered_players:

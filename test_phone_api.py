@@ -23,6 +23,7 @@ from phone_api import WRITE_LOCK_NAME, create_app  # noqa: E402
 from services.auth import AuthActor  # noqa: E402
 from services.match_service import best_balanced_lineup, calculate_rating_update  # noqa: E402
 from services.phone_write_store import ShelveWriteStore  # noqa: E402
+from services.player_store import ranked_players  # noqa: E402
 
 
 class PhoneApiTests(unittest.TestCase):
@@ -113,6 +114,11 @@ class PhoneApiTests(unittest.TestCase):
             self.assertEqual(items_by_name["alice"]["rank"], "1-2")
             self.assertEqual(items_by_name["bob"]["rank"], "1-2")
             self.assertEqual(items_by_name["carol"]["rank"], "3")
+
+    def test_ranked_players_breaks_ties_deterministically_by_name(self) -> None:
+        tied = (trueskill.Rating(), trueskill.Rating())
+        ordered = ranked_players([("bob", tied), ("alice", tied)])
+        self.assertEqual([name for name, _ in ordered], ["alice", "bob"])
 
     def test_phone_page_renders_table(self) -> None:
         with TemporaryDirectory() as tmpdir:

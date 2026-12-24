@@ -16,8 +16,8 @@ RankedPlayers = List[Tuple[PlayerName, PlayerRating]]
 
 
 def ranked_players(players: Iterable[Tuple[PlayerName, PlayerRating]]) -> RankedPlayers:
-    """Return players sorted by descending exposed skill level."""
-    return sorted(players, key=lambda kv: playerLevel(kv[1]), reverse=True)
+    """Return players sorted by descending exposed skill level, breaking ties by name."""
+    return sorted(players, key=lambda kv: (-playerLevel(kv[1]), kv[0]))
 
 
 def rank_labels_for_levels(
