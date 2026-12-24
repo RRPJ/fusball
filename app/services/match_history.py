@@ -5,7 +5,7 @@ from __future__ import annotations
 import shelve
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 import trueskill
@@ -59,7 +59,7 @@ def append_match_history(
     key = _history_key(timestamp_iso)
 
     ordered_players = [name for name in list(team1) + list(team2)]
-    players_payload = []
+    players_payload: list[MatchPlayerPayload] = []
     for name in ordered_players:
         players_payload.append(
             {
@@ -139,7 +139,9 @@ def _format_player_summary(
     }
 
 
-def _pair_lineup_context(record: dict, player: str) -> tuple[list[str], list[str], bool] | None:
+def _pair_lineup_context(
+    record: Mapping[str, Any], player: str
+) -> tuple[list[str], list[str], bool] | None:
     team1 = [name.lower() for name in record.get("team1", [])]
     team2 = [name.lower() for name in record.get("team2", [])]
     if player in team1:
@@ -157,7 +159,7 @@ def _display_team_order(team: Sequence[str]) -> list[str]:
 
 
 def _build_recent_match(
-    record: Mapping[str, object],
+    record: Mapping[str, Any],
     player: str,
     own_team: list[str],
     opp_team: list[str],
@@ -176,7 +178,9 @@ def _build_recent_match(
     }
 
 
-def _recent_matches_from_records(records: Sequence[dict], player: str, limit: int) -> list[dict]:
+def _recent_matches_from_records(
+    records: Sequence[Mapping[str, Any]], player: str, limit: int
+) -> list[dict]:
     recent_matches: list[dict] = []
     for record in reversed(list(records)):
         lineup = _pair_lineup_context(record, player)
@@ -217,7 +221,7 @@ def _recent_matches_from_records(records: Sequence[dict], player: str, limit: in
 
 
 def _partner_and_opponent_summaries(
-    records: Sequence[dict], player: str
+    records: Sequence[Mapping[str, Any]], player: str
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     partner_results: dict[str, dict[str, int]] = {}
     opponent_results: dict[str, dict[str, int]] = {}
@@ -288,7 +292,7 @@ def _partner_and_opponent_summaries(
     return best_partner, toughest_opponent
 
 
-def _record_match_key(record: Mapping[str, object]) -> tuple[object, ...]:
+def _record_match_key(record: Mapping[str, Any]) -> tuple[object, ...]:
     record_id = record.get("id")
     if record_id:
         return ("id", str(record_id))
@@ -303,8 +307,8 @@ def _record_match_key(record: Mapping[str, object]) -> tuple[object, ...]:
 
 
 def _scoped_elo_entries(
-    all_records: Sequence[dict],
-    scoped_records: Sequence[dict],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, EloRating], list[EloHistoryEntry]]:
     final_elo, all_history = replay_elo_history(all_records)
     active_scoped = [
@@ -354,8 +358,8 @@ def _recent_elo_matches_from_entries(
 
 
 def query_player_profile_from_records(
-    all_records: Sequence[dict],
-    scoped_records: Sequence[dict],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
     player: str,
     *,
     recent_limit: int = 5,
@@ -367,6 +371,7 @@ def query_player_profile_from_records(
 
     best_partner, toughest_opponent = _partner_and_opponent_summaries(scoped_records, player)
 
+    trend: dict[str, int | float]
     if system == "elo":
         final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
         stats = _elo_stats_from_entries(final_elo, scoped_entries)
@@ -418,7 +423,7 @@ def calculate_form_score(recent_form_5: str) -> float | None:
 
 
 def _aggregate_player_stats(
-    scoped_records: Sequence[Mapping[str, object]],
+    scoped_records: Sequence[Mapping[str, Any]],
     latest_level_after: Mapping[str, float],
     scope_baseline_level: Mapping[str, float],
     *,
@@ -491,8 +496,8 @@ def _elo_stats_from_entries(
 
 
 def query_player_stats_from_records(
-    all_records: Sequence[dict],
-    scoped_records: Sequence[dict],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
     *,
     system: RatingSystem = "trueskill",
 ) -> dict[str, dict]:
@@ -527,7 +532,7 @@ def query_player_stats_from_records(
 
 
 def query_rating_snapshots_from_records(
-    records: Sequence[dict], player: str, n: int = 10
+    records: Sequence[Mapping[str, Any]], player: str, n: int = 10
 ) -> list[dict]:
     player = player.lower()
     snapshots = []
@@ -744,7 +749,7 @@ def query_h2h(db_dir: str | Path, p1: str, p2: str) -> dict:
 
 
 def query_team_h2h_from_records(
-    records: Sequence[dict], team1: Sequence[str], team2: Sequence[str]
+    records: Sequence[Mapping[str, Any]], team1: Sequence[str], team2: Sequence[str]
 ) -> dict:
     team1_names = tuple(name.lower() for name in team1)
     team2_names = tuple(name.lower() for name in team2)

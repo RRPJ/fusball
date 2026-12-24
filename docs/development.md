@@ -10,6 +10,8 @@ discussed in `architecture.md`; it remains supported until explicitly retired.
 ## Supported Baseline
 
 - Python 3.11 and 3.14 are exercised by CI.
+- Node 22 LTS (22.18+) is exercised by CI for JavaScript linting (`npm run lint:js`);
+  it is optional for Python-only local checks (`python scripts/check.py`).
 - Windows 11 and Ubuntu 22.04+ are supported development environments.
 - `api/index.py` is the Vercel entrypoint; `app/phone_api.py` is the direct
   local entrypoint.
@@ -37,6 +39,16 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
 ```
+
+For JavaScript linting (`npm run lint:js`) and the local `eslint` pre-commit
+hook, install the dev-only Node packages with Node 22 LTS:
+
+```powershell
+npm ci
+```
+
+`package.json` is `"private": true` with `devDependencies` only and no `build`
+script, so Python-only Vercel deployments remain unaffected.
 
 ## Local Shelve Workflow
 
@@ -246,31 +258,61 @@ verification runner for cross-cutting changes:
 
 | Change | Minimum useful verification |
 | --- | --- |
-| Phone routes, templates, or static assets | `python -m unittest test_public_leaderboard.py test_stats.py test_phone_browser.py test_phone_api.py test_auth.py` |
-| **Stats** (`/stats`) routes, metrics, or charts | `python -m unittest test_stats.py` |
+| Phone routes, templates, or static assets | `python -m unittest test_public_leaderboard.py test_stats.py test_phone_browser.py test_phone_api.py test_auth.py` and `npm run lint:js` |
+| **Stats** (`/stats`) routes, metrics, or charts | `python -m unittest test_stats.py` and `npm run lint:js` |
 | Match/ranking behavior | `python -m unittest test_match_flow.py` |
 | Shared persistence/services | `python scripts/smoke_check.py` and `python -m unittest test_integration.py` |
 | Neon store or transactions | `python -m unittest test_neon_store.py` with PostgreSQL integration when applicable |
 | Neon migrations/data safety | `python -m unittest test_neon_migrations.py test_neon_data_safety.py` plus migration discovery and integrity checks against an explicitly selected non-production database |
-| Full local verification (smoke, regression, Ruff, Black) | `python scripts/check.py` |
+| Full local Python verification (smoke, regression, Ruff, Black, mypy) | `python scripts/check.py` |
+| JavaScript static lint (browser & browser-test scripts) | `npm run lint:js` |
 
-Use the cross-platform verification runner from any working directory on
+Use the cross-platform Python verification runner from any working directory on
 Windows PowerShell or Linux/macOS:
 
 ```powershell
-python scripts/check.py             # smoke, discovered unittest suite, ruff, and black --check
+python scripts/check.py             # smoke, discovered unittest suite, ruff, black --check, and mypy
 python scripts/check.py regression  # smoke and discovered unittest suite (requires only requirements.txt)
-python scripts/check.py lint        # ruff and black --check over app, api, top-level test_*.py, tests, and scripts
+python scripts/check.py lint        # ruff, black --check (app, api, top-level test_*.py, tests, scripts), and mypy (app/services, app/blueprints)
 ```
 
 `scripts/check.py` uses the active Python interpreter (`sys.executable`),
 anchors discovery to the repository root, automatically picks up top-level
 `test_*.py` modules (failing if zero tests are discovered), runs all selected
 steps before printing a pass/fail summary, and exits non-zero if any step
-fails or if `ruff`/`black` is missing in `lint` or default mode. In linked
-Windows git worktrees or unactivated PowerShell shells, run `scripts/check.py`
-and targeted commands via `.\scripts\py.ps1`; see
-[Windows Git Worktrees](#windows-git-worktrees).
+fails or if `ruff`, `black`, or `mypy` is missing in `lint` or default mode.
+It remains Python-only and does not require Node locally. In linked Windows git
+worktrees or unactivated PowerShell shells, run `scripts/check.py` and targeted
+commands via `.\scripts\py.ps1`; see [Windows Git Worktrees](#windows-git-worktrees).
+
+`mypy` is configured under `[tool.mypy]` in `pyproject.toml` (targeting Python
+3.11 with `mypy_path = "app"`, `explicit_package_bases = true`,
+`check_untyped_defs = true`, `warn_unused_ignores = true`,
+`warn_redundant_casts = true`, and per-module overrides for untyped third-party
+libraries such as `trueskill.*`) and initially checks `app/services` and
+`app/blueprints`. To expand `mypy` coverage to additional packages or modules
+later:
+
+1. Run `python -m mypy <target>` locally and resolve any reported type errors.
+2. Add `<target>` to `MYPY_TARGETS` in `scripts/check.py` (updating
+   `test_check.py`) and to the local `mypy` hook `entry`/`files` pattern in
+   `.pre-commit-config.yaml`.
+3. Verify with `python scripts/check.py lint`.
+
+Run JavaScript static checking against all standalone browser scripts
+(`app/static/js/*.js`) and JavaScript browser-test scripts (`tests/*.js`):
+
+```powershell
+npm ci             # once per checkout or after package-lock.json changes
+npm run lint:js    # ESLint flat config (eslint.config.mjs): syntax, no-undef, no-unused-vars, etc.
+```
+
+`eslint.config.mjs` enforces `@eslint/js` recommended correctness rules in
+classic script mode (`sourceType: "script"`) with standard browser globals and
+no formatting/stylistic rules. External globals (`Clerk`, `LOGIN_NEXT`,
+`AUTH_MODE`) are scoped strictly to the page scripts that receive them
+(`login.js` and `phone.js`), and `_`-prefixed parameters and catch bindings are
+allowed.
 
 The public **Leaderboard**, **Stats**, and phone browser regression suites share
 `tests/browser_helper.py` and support Google Chrome, Chromium, and Microsoft
@@ -292,12 +334,14 @@ skipped.
 
 `master` is protected by a GitHub Ruleset requiring pull requests, up-to-date
 branches before merging, and all four GitHub Actions checks from
-`.github/workflows/ci.yml`: `lint`, `regression (3.11)`, `regression (3.14)`,
-and `postgres-integration`. The ruleset requires `0` human approvals, blocks
-force pushes and branch deletion, and allows Repository Admin emergency bypass.
+`.github/workflows/ci.yml`: `lint` (which runs `python scripts/check.py lint`
+and `npm run lint:js`), `regression (3.11)`, `regression (3.14)`, and
+`postgres-integration`. The ruleset requires `0` human approvals, blocks force
+pushes and branch deletion, and allows Repository Admin emergency bypass.
 `Vercel` preview checks remain non-required and are not substitutes for CI.
 
-Optional hooks:
+Optional hooks (the local `mypy` and `eslint` hooks run using the active Python
+environment from `requirements-dev.txt` and local `node_modules` from `npm ci`):
 
 ```powershell
 pre-commit install

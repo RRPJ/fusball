@@ -1,3 +1,4 @@
+/* global clearOfflineMode, refreshLeaderboard, setOfflineMode */
 const phoneIdentityFetch = window.fetch;
 window.fetch = (url, options) => {
   if (url.startsWith('/api/public/leaderboard?')) return Promise.resolve(new Response('{}', {status: 503}));

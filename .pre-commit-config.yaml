@@ -10,3 +10,20 @@ repos:
     rev: 24.10.0
     hooks:
       - id: black
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (services & blueprints)
+        entry: python -m mypy app/services app/blueprints
+        language: system
+        types: [python]
+        files: ^app/(services|blueprints)/.*\.py$
+        pass_filenames: false
+
+      - id: eslint
+        name: eslint (browser & browser-test JS)
+        entry: npx --no-install eslint
+        language: system
+        types: [javascript]
+        files: ^(app/static/js|tests)/.*\.js$

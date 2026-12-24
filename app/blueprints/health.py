@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from flask import Blueprint, jsonify
+from flask.typing import ResponseReturnValue
 from services.phone_request_context import PhoneApiContext
 
 
@@ -10,7 +11,7 @@ def create_health_blueprint(ctx: PhoneApiContext) -> Blueprint:
     bp = Blueprint("health", __name__)
 
     @bp.get("/api/health")
-    def health() -> object:
+    def health() -> ResponseReturnValue:
         store, error_response = ctx.resolve_write_store()
         if error_response is not None or store is None:
             return jsonify({"ok": False, "reason": "store_unavailable"}), 503

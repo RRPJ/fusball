@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from string import capwords
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence, TypedDict
 
 import trueskill
 from odds import win_probability
@@ -73,7 +73,7 @@ def _parse_utc(value: str) -> datetime | None:
 
 
 def _rating_from_dict(
-    payload: Mapping[str, object] | None
+    payload: Mapping[str, Any] | None
 ) -> tuple[trueskill.Rating, trueskill.Rating]:
     if not isinstance(payload, Mapping):
         return (trueskill.Rating(), trueskill.Rating())
@@ -91,7 +91,7 @@ def _exposed(rating: trueskill.Rating) -> float:
     return float(rating.mu - 3.0 * rating.sigma)
 
 
-def _has_valid_lineups(record: Mapping[str, object]) -> bool:
+def _has_valid_lineups(record: Mapping[str, Any]) -> bool:
     raw_t1 = record.get("team1", [])
     raw_t2 = record.get("team2", [])
     if not isinstance(raw_t1, Sequence) or not isinstance(raw_t2, Sequence):
@@ -100,8 +100,8 @@ def _has_valid_lineups(record: Mapping[str, object]) -> bool:
 
 
 def _enrich_matches(
-    all_records: Sequence[Mapping[str, object]],
-    scoped_records: Sequence[Mapping[str, object]],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
     *,
     system: RatingSystem,
     mode: MatchMode,
@@ -192,9 +192,11 @@ def _enrich_matches(
             }
             before_ts: dict[str, tuple[trueskill.Rating, trueskill.Rating]] = {}
             for name in participants:
-                entry = entries.get(name)
-                before_pair = _rating_from_dict(entry.get("before") if entry else None)
-                after_pair = _rating_from_dict(entry.get("after") if entry else None)
+                player_entry = entries.get(name)
+                before_pair = _rating_from_dict(
+                    player_entry.get("before") if player_entry else None
+                )
+                after_pair = _rating_from_dict(player_entry.get("after") if player_entry else None)
                 before_ts[name] = before_pair
                 b_off, b_def = _exposed(before_pair[0]), _exposed(before_pair[1])
                 a_off, a_def = _exposed(after_pair[0]), _exposed(after_pair[1])
@@ -255,23 +257,38 @@ def _bucket_key_and_label(dt: datetime, granularity: str) -> tuple[str, str]:
     return key, label
 
 
+@dataclass
+class _VolumeBucket:
+    key: str
+    label: str
+    total: int = 0
+    singles: int = 0
+    doubles: int = 0
+
+
 def _build_volume(matches: Sequence[_EnrichedMatch], scope: str) -> dict[str, object]:
     granularity = _volume_granularity(scope)
-    buckets: dict[str, dict[str, object]] = {}
+    buckets: dict[str, _VolumeBucket] = {}
     for match in matches:
         if match.dt is None:
             continue
         key, label = _bucket_key_and_label(match.dt, granularity)
-        bucket = buckets.setdefault(
-            key,
-            {"key": key, "label": label, "total": 0, "singles": 0, "doubles": 0},
-        )
-        bucket["total"] = int(bucket["total"]) + 1
+        bucket = buckets.setdefault(key, _VolumeBucket(key=key, label=label))
+        bucket.total += 1
         if match.mode == "singles":
-            bucket["singles"] = int(bucket["singles"]) + 1
+            bucket.singles += 1
         else:
-            bucket["doubles"] = int(bucket["doubles"]) + 1
-    ordered = [buckets[key] for key in sorted(buckets)]
+            bucket.doubles += 1
+    ordered = [
+        {
+            "key": buckets[key].key,
+            "label": buckets[key].label,
+            "total": buckets[key].total,
+            "singles": buckets[key].singles,
+            "doubles": buckets[key].doubles,
+        }
+        for key in sorted(buckets)
+    ]
     return {"granularity": granularity, "buckets": ordered}
 
 
@@ -402,13 +419,64 @@ def _split_summary(wins: int, losses: int) -> dict[str, object]:
     }
 
 
+@dataclass
+class _PlayerBreakdownStats:
+    games: int = 0
+    wins: int = 0
+    losses: int = 0
+    draws: int = 0
+    gf: int = 0
+    ga: int = 0
+    singles_w: int = 0
+    singles_l: int = 0
+    doubles_w: int = 0
+    doubles_l: int = 0
+    off_w: int = 0
+    off_l: int = 0
+    def_w: int = 0
+    def_l: int = 0
+    shutouts_won: int = 0
+    shutouts_suffered: int = 0
+    clutch_wins: int = 0
+    clutch_losses: int = 0
+    first_before_total: float | None = None
+    last_after_total: float | None = None
+    peak_total: float | None = None
+    peak_timestamp: str | None = None
+
+
+class _PlayerBreakdownRow(TypedDict):
+    player_id: str
+    name: str
+    games: int
+    wins: int
+    losses: int
+    draws: int
+    win_rate: float
+    goals_for: int
+    goals_against: int
+    avg_goal_diff: float
+    singles: dict[str, object]
+    doubles: dict[str, object]
+    doubles_offense: dict[str, object]
+    doubles_defense: dict[str, object]
+    shutouts_won: int
+    shutouts_suffered: int
+    clutch_wins: int
+    clutch_losses: int
+    peak_rating: int | float | None
+    peak_timestamp: str | None
+    current_rating: int | float | None
+    net_change: int | float
+
+
 def _build_trajectories_and_breakdown(
     matches: Sequence[_EnrichedMatch],
     *,
     system: RatingSystem,
-) -> tuple[dict[str, object], list[dict[str, object]]]:
+) -> tuple[dict[str, object], list[_PlayerBreakdownRow]]:
     series: dict[str, list[dict[str, object]]] = {}
-    stats: dict[str, dict[str, object]] = {}
+    stats: dict[str, _PlayerBreakdownStats] = {}
 
     for match in matches:
         for side_index, team in ((1, match.team1), (2, match.team2)):
@@ -422,84 +490,56 @@ def _build_trajectories_and_breakdown(
             is_clutch_loss = lost and gf == 4 and ga == 5
 
             for slot_index, player_id in enumerate(team):
-                bucket = stats.setdefault(
-                    player_id,
-                    {
-                        "games": 0,
-                        "wins": 0,
-                        "losses": 0,
-                        "draws": 0,
-                        "gf": 0,
-                        "ga": 0,
-                        "singles_w": 0,
-                        "singles_l": 0,
-                        "doubles_w": 0,
-                        "doubles_l": 0,
-                        "off_w": 0,
-                        "off_l": 0,
-                        "def_w": 0,
-                        "def_l": 0,
-                        "shutouts_won": 0,
-                        "shutouts_suffered": 0,
-                        "clutch_wins": 0,
-                        "clutch_losses": 0,
-                        "first_before_total": None,
-                        "last_after_total": None,
-                        "peak_total": None,
-                        "peak_timestamp": None,
-                    },
-                )
-                bucket["games"] = int(bucket["games"]) + 1
+                bucket = stats.setdefault(player_id, _PlayerBreakdownStats())
+                bucket.games += 1
                 if won:
-                    bucket["wins"] = int(bucket["wins"]) + 1
+                    bucket.wins += 1
                 elif lost:
-                    bucket["losses"] = int(bucket["losses"]) + 1
+                    bucket.losses += 1
                 else:
-                    bucket["draws"] = int(bucket["draws"]) + 1
-                bucket["gf"] = int(bucket["gf"]) + gf
-                bucket["ga"] = int(bucket["ga"]) + ga
+                    bucket.draws += 1
+                bucket.gf += gf
+                bucket.ga += ga
 
                 if match.mode == "singles":
                     if won:
-                        bucket["singles_w"] = int(bucket["singles_w"]) + 1
+                        bucket.singles_w += 1
                     elif lost:
-                        bucket["singles_l"] = int(bucket["singles_l"]) + 1
+                        bucket.singles_l += 1
                 else:
                     if won:
-                        bucket["doubles_w"] = int(bucket["doubles_w"]) + 1
+                        bucket.doubles_w += 1
                     elif lost:
-                        bucket["doubles_l"] = int(bucket["doubles_l"]) + 1
+                        bucket.doubles_l += 1
                     # Internal doubles order is [offense, defense].
                     if slot_index == 0:
                         if won:
-                            bucket["off_w"] = int(bucket["off_w"]) + 1
+                            bucket.off_w += 1
                         elif lost:
-                            bucket["off_l"] = int(bucket["off_l"]) + 1
+                            bucket.off_l += 1
                     else:
                         if won:
-                            bucket["def_w"] = int(bucket["def_w"]) + 1
+                            bucket.def_w += 1
                         elif lost:
-                            bucket["def_l"] = int(bucket["def_l"]) + 1
+                            bucket.def_l += 1
 
                 if is_shutout_win:
-                    bucket["shutouts_won"] = int(bucket["shutouts_won"]) + 1
+                    bucket.shutouts_won += 1
                 if is_shutout_loss:
-                    bucket["shutouts_suffered"] = int(bucket["shutouts_suffered"]) + 1
+                    bucket.shutouts_suffered += 1
                 if is_clutch_win:
-                    bucket["clutch_wins"] = int(bucket["clutch_wins"]) + 1
+                    bucket.clutch_wins += 1
                 if is_clutch_loss:
-                    bucket["clutch_losses"] = int(bucket["clutch_losses"]) + 1
+                    bucket.clutch_losses += 1
 
                 ratings = match.player_ratings.get(player_id)
                 if ratings is not None:
-                    if bucket["first_before_total"] is None:
-                        bucket["first_before_total"] = ratings.before_total
-                    bucket["last_after_total"] = ratings.after_total
-                    if bucket["peak_total"] is None or ratings.after_total > float(
-                        bucket["peak_total"]
-                    ):
-                        bucket["peak_total"] = ratings.after_total
-                        bucket["peak_timestamp"] = match.timestamp
+                    if bucket.first_before_total is None:
+                        bucket.first_before_total = ratings.before_total
+                    bucket.last_after_total = ratings.after_total
+                    if bucket.peak_total is None or ratings.after_total > bucket.peak_total:
+                        bucket.peak_total = ratings.after_total
+                        bucket.peak_timestamp = match.timestamp
 
                     series.setdefault(player_id, []).append(
                         {
@@ -513,19 +553,19 @@ def _build_trajectories_and_breakdown(
                         }
                     )
 
-    breakdown: list[dict[str, object]] = []
+    breakdown: list[_PlayerBreakdownRow] = []
     for player_id, bucket in stats.items():
-        games = int(bucket["games"])
-        wins = int(bucket["wins"])
-        losses = int(bucket["losses"])
-        draws = int(bucket["draws"])
-        gf = int(bucket["gf"])
-        ga = int(bucket["ga"])
-        first_before = bucket["first_before_total"]
-        last_after = bucket["last_after_total"]
-        peak_total = bucket["peak_total"]
+        games = bucket.games
+        wins = bucket.wins
+        losses = bucket.losses
+        draws = bucket.draws
+        gf = bucket.gf
+        ga = bucket.ga
+        first_before = bucket.first_before_total
+        last_after = bucket.last_after_total
+        peak_total = bucket.peak_total
         net_raw = (
-            float(last_after) - float(first_before)
+            last_after - first_before
             if first_before is not None and last_after is not None
             else 0.0
         )
@@ -541,20 +581,20 @@ def _build_trajectories_and_breakdown(
                 "goals_for": gf,
                 "goals_against": ga,
                 "avg_goal_diff": round((gf - ga) / games, 2) if games else 0.0,
-                "singles": _split_summary(int(bucket["singles_w"]), int(bucket["singles_l"])),
-                "doubles": _split_summary(int(bucket["doubles_w"]), int(bucket["doubles_l"])),
-                "doubles_offense": _split_summary(int(bucket["off_w"]), int(bucket["off_l"])),
-                "doubles_defense": _split_summary(int(bucket["def_w"]), int(bucket["def_l"])),
-                "shutouts_won": int(bucket["shutouts_won"]),
-                "shutouts_suffered": int(bucket["shutouts_suffered"]),
-                "clutch_wins": int(bucket["clutch_wins"]),
-                "clutch_losses": int(bucket["clutch_losses"]),
+                "singles": _split_summary(bucket.singles_w, bucket.singles_l),
+                "doubles": _split_summary(bucket.doubles_w, bucket.doubles_l),
+                "doubles_offense": _split_summary(bucket.off_w, bucket.off_l),
+                "doubles_defense": _split_summary(bucket.def_w, bucket.def_l),
+                "shutouts_won": bucket.shutouts_won,
+                "shutouts_suffered": bucket.shutouts_suffered,
+                "clutch_wins": bucket.clutch_wins,
+                "clutch_losses": bucket.clutch_losses,
                 "peak_rating": (
-                    _format_rating(float(peak_total), system) if peak_total is not None else None
+                    _format_rating(peak_total, system) if peak_total is not None else None
                 ),
-                "peak_timestamp": bucket["peak_timestamp"],
+                "peak_timestamp": bucket.peak_timestamp,
                 "current_rating": (
-                    _format_rating(float(last_after), system) if last_after is not None else None
+                    _format_rating(last_after, system) if last_after is not None else None
                 ),
                 "net_change": _format_rating(net_raw, system),
             }
@@ -563,8 +603,8 @@ def _build_trajectories_and_breakdown(
     breakdown.sort(
         key=lambda row: (
             -(float(row["current_rating"]) if row["current_rating"] is not None else -1e9),
-            -int(row["games"]),
-            str(row["player_id"]),
+            -row["games"],
+            row["player_id"],
         )
     )
     players_meta = [
@@ -576,13 +616,34 @@ def _build_trajectories_and_breakdown(
         }
         for row in breakdown
     ]
-    default_players = [str(row["player_id"]) for row in breakdown[:4]]
+    default_players = [row["player_id"] for row in breakdown[:4]]
     trajectories = {
         "players": players_meta,
         "default_players": default_players,
         "series": series,
     }
     return trajectories, breakdown
+
+
+@dataclass
+class _DuoStats:
+    matches: int = 0
+    wins: int = 0
+    losses: int = 0
+    draws: int = 0
+    expected_sum: float = 0.0
+    gf: int = 0
+    ga: int = 0
+
+
+@dataclass(frozen=True)
+class _DuoCandidate:
+    players: tuple[str, str]
+    matches: int
+    wins: int
+    raw_win_rate: float
+    raw_synergy: float
+    payload: dict[str, object]
 
 
 def _build_duos(
@@ -600,109 +661,95 @@ def _build_duos(
             "best_synergy": [],
         }
 
-    pair_stats: dict[tuple[str, str], dict[str, object]] = {}
+    pair_stats: dict[tuple[str, str], _DuoStats] = {}
     for match in matches:
         if match.mode != "doubles":
             continue
         for side_index, team in ((1, match.team1), (2, match.team2)):
-            pair = tuple(sorted(team))
-            if len(pair) != 2:
+            sorted_team = sorted(team)
+            if len(sorted_team) != 2:
                 continue
-            bucket = pair_stats.setdefault(
-                pair,
-                {
-                    "matches": 0,
-                    "wins": 0,
-                    "losses": 0,
-                    "draws": 0,
-                    "expected_sum": 0.0,
-                    "gf": 0,
-                    "ga": 0,
-                },
-            )
-            bucket["matches"] = int(bucket["matches"]) + 1
+            pair = (sorted_team[0], sorted_team[1])
+            bucket = pair_stats.setdefault(pair, _DuoStats())
+            bucket.matches += 1
             if match.winner_side == side_index:
-                bucket["wins"] = int(bucket["wins"]) + 1
+                bucket.wins += 1
             elif match.winner_side in (1, 2):
-                bucket["losses"] = int(bucket["losses"]) + 1
+                bucket.losses += 1
             else:
-                bucket["draws"] = int(bucket["draws"]) + 1
+                bucket.draws += 1
             expected = match.team1_win_prob if side_index == 1 else (1.0 - match.team1_win_prob)
-            bucket["expected_sum"] = float(bucket["expected_sum"]) + expected
+            bucket.expected_sum += expected
             gf = match.score1 if side_index == 1 else match.score2
             ga = match.score2 if side_index == 1 else match.score1
-            bucket["gf"] = int(bucket["gf"]) + gf
-            bucket["ga"] = int(bucket["ga"]) + ga
+            bucket.gf += gf
+            bucket.ga += ga
 
-    qualifying: list[dict[str, object]] = []
+    qualifying: list[_DuoCandidate] = []
     for pair, bucket in pair_stats.items():
-        count = int(bucket["matches"])
+        count = bucket.matches
         if count < MIN_DUO_MATCHES:
             continue
-        wins = int(bucket["wins"])
-        losses = int(bucket["losses"])
-        draws = int(bucket["draws"])
+        wins = bucket.wins
+        losses = bucket.losses
+        draws = bucket.draws
         win_rate = wins / count
-        avg_expected = float(bucket["expected_sum"]) / count
+        avg_expected = bucket.expected_sum / count
         synergy = win_rate - avg_expected
-        gd = int(bucket["gf"]) - int(bucket["ga"])
+        gd = bucket.gf - bucket.ga
         qualifying.append(
-            {
-                "players": [pair[0], pair[1]],
-                "names": [_display_name(pair[0]), _display_name(pair[1])],
-                "matches": count,
-                "wins": wins,
-                "losses": losses,
-                "draws": draws,
-                "win_rate": round(win_rate, 4),
-                "avg_expected_win_prob": round(avg_expected, 4),
-                "synergy": round(synergy, 4),
-                "goal_diff": gd,
-                "avg_goal_diff": round(gd / count, 2),
-                "_raw_win_rate": win_rate,
-                "_raw_synergy": synergy,
-            }
+            _DuoCandidate(
+                players=pair,
+                matches=count,
+                wins=wins,
+                raw_win_rate=win_rate,
+                raw_synergy=synergy,
+                payload={
+                    "players": [pair[0], pair[1]],
+                    "names": [_display_name(pair[0]), _display_name(pair[1])],
+                    "matches": count,
+                    "wins": wins,
+                    "losses": losses,
+                    "draws": draws,
+                    "win_rate": round(win_rate, 4),
+                    "avg_expected_win_prob": round(avg_expected, 4),
+                    "synergy": round(synergy, 4),
+                    "goal_diff": gd,
+                    "avg_goal_diff": round(gd / count, 2),
+                },
+            )
         )
-
-    def _strip(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows[:5]]
 
     best_win_rate = sorted(
         qualifying,
-        key=lambda r: (
-            -float(r["_raw_win_rate"]),
-            -int(r["matches"]),
-            -int(r["wins"]),
-            tuple(r["players"]),
-        ),
+        key=lambda r: (-r.raw_win_rate, -r.matches, -r.wins, r.players),
     )
     most_played = sorted(
         qualifying,
-        key=lambda r: (
-            -int(r["matches"]),
-            -float(r["_raw_win_rate"]),
-            -int(r["wins"]),
-            tuple(r["players"]),
-        ),
+        key=lambda r: (-r.matches, -r.raw_win_rate, -r.wins, r.players),
     )
     best_synergy = sorted(
         qualifying,
-        key=lambda r: (
-            -float(r["_raw_synergy"]),
-            -int(r["matches"]),
-            -float(r["_raw_win_rate"]),
-            tuple(r["players"]),
-        ),
+        key=lambda r: (-r.raw_synergy, -r.matches, -r.raw_win_rate, r.players),
     )
 
     return {
         "available": True,
         "min_matches": MIN_DUO_MATCHES,
         "note": None,
-        "best_win_rate": _strip(best_win_rate),
-        "most_played": _strip(most_played),
-        "best_synergy": _strip(best_synergy),
+        "best_win_rate": [c.payload for c in best_win_rate[:5]],
+        "most_played": [c.payload for c in most_played[:5]],
+        "best_synergy": [c.payload for c in best_synergy[:5]],
     }
+
+
+@dataclass(frozen=True)
+class _RivalryCandidate:
+    pair: tuple[str, str]
+    matches: int
+    raw_closeness: float
+    raw_dominance: float
+    payload: dict[str, object]
 
 
 def _build_rivalries(matches: Sequence[_EnrichedMatch]) -> dict[str, object]:
@@ -729,7 +776,7 @@ def _build_rivalries(matches: Sequence[_EnrichedMatch]) -> dict[str, object]:
                 else:
                     bucket["draws"] += 1
 
-    qualifying: list[dict[str, object]] = []
+    qualifying: list[_RivalryCandidate] = []
     for (p1, p2), bucket in pair_stats.items():
         count = bucket["matches"]
         if count < MIN_RIVALRY_MATCHES:
@@ -750,46 +797,47 @@ def _build_rivalries(matches: Sequence[_EnrichedMatch]) -> dict[str, object]:
             leader_wins, trailer_wins = p1_wins, p2_wins
 
         qualifying.append(
-            {
-                "p1": p1,
-                "p2": p2,
-                "p1_name": _display_name(p1),
-                "p2_name": _display_name(p2),
-                "matches": count,
-                "p1_wins": p1_wins,
-                "p2_wins": p2_wins,
-                "draws": draws,
-                "leader": leader,
-                "leader_wins": leader_wins,
-                "trailer_wins": trailer_wins,
-                "dominance": round(dominance, 4),
-                "closeness": round(closeness, 4),
-                "_raw_closeness": closeness,
-                "_raw_dominance": dominance,
-            }
+            _RivalryCandidate(
+                pair=(p1, p2),
+                matches=count,
+                raw_closeness=closeness,
+                raw_dominance=dominance,
+                payload={
+                    "p1": p1,
+                    "p2": p2,
+                    "p1_name": _display_name(p1),
+                    "p2_name": _display_name(p2),
+                    "matches": count,
+                    "p1_wins": p1_wins,
+                    "p2_wins": p2_wins,
+                    "draws": draws,
+                    "leader": leader,
+                    "leader_wins": leader_wins,
+                    "trailer_wins": trailer_wins,
+                    "dominance": round(dominance, 4),
+                    "closeness": round(closeness, 4),
+                },
+            )
         )
-
-    def _strip(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-        return [{k: v for k, v in row.items() if not k.startswith("_")} for row in rows[:5]]
 
     most_played = sorted(
         qualifying,
-        key=lambda r: (-int(r["matches"]), float(r["_raw_closeness"]), (r["p1"], r["p2"])),
+        key=lambda r: (-r.matches, r.raw_closeness, r.pair),
     )
     closest = sorted(
         qualifying,
-        key=lambda r: (float(r["_raw_closeness"]), -int(r["matches"]), (r["p1"], r["p2"])),
+        key=lambda r: (r.raw_closeness, -r.matches, r.pair),
     )
     most_lopsided = sorted(
         qualifying,
-        key=lambda r: (-float(r["_raw_dominance"]), -int(r["matches"]), (r["p1"], r["p2"])),
+        key=lambda r: (-r.raw_dominance, -r.matches, r.pair),
     )
 
     return {
         "min_matches": MIN_RIVALRY_MATCHES,
-        "most_played": _strip(most_played),
-        "closest": _strip(closest),
-        "most_lopsided": _strip(most_lopsided),
+        "most_played": [c.payload for c in most_played[:5]],
+        "closest": [c.payload for c in closest[:5]],
+        "most_lopsided": [c.payload for c in most_lopsided[:5]],
     }
 
 
@@ -889,11 +937,11 @@ def _build_notable_matches(
 
 def _build_hall_of_records(
     matches: Sequence[_EnrichedMatch],
-    breakdown: Sequence[dict[str, object]],
+    breakdown: Sequence[_PlayerBreakdownRow],
     *,
     system: RatingSystem,
 ) -> dict[str, dict[str, object] | None]:
-    by_id = {str(row["player_id"]): row for row in breakdown}
+    by_id = {row["player_id"]: row for row in breakdown}
 
     # Track per-player longest win streak, giant killer wins, biggest single-match rating gain,
     # unrounded peak, and unrounded net riser across matches.
@@ -1166,8 +1214,8 @@ def _build_hall_of_records(
 
 
 def build_analytics_from_records(
-    all_records: Sequence[Mapping[str, object]],
-    scoped_records: Sequence[Mapping[str, object]],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
     *,
     scope: str = "all",
     system: RatingSystem = "trueskill",
@@ -1196,8 +1244,8 @@ def build_analytics_from_records(
 
 
 def build_public_h2h_from_records(
-    all_records: Sequence[Mapping[str, object]],
-    scoped_records: Sequence[Mapping[str, object]],
+    all_records: Sequence[Mapping[str, Any]],
+    scoped_records: Sequence[Mapping[str, Any]],
     p1: str,
     p2: str,
     *,

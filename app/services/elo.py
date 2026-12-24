@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Mapping, NamedTuple, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
 
 from services.domain_models import EloRating
 
@@ -17,7 +17,7 @@ class EloSnapshot(NamedTuple):
 
 
 class EloHistoryEntry(NamedTuple):
-    record: Mapping[str, object]
+    record: Mapping[str, Any]
     snapshots: dict[str, EloSnapshot]
 
 
@@ -89,7 +89,7 @@ def calculate_elo_update(
 
 
 def replay_elo_history(
-    records: Sequence[Mapping[str, object]],
+    records: Sequence[Mapping[str, Any]],
 ) -> tuple[dict[str, EloRating], list[EloHistoryEntry]]:
     """Replay active records and return final ratings plus per-match before/after Elo pairs."""
     ratings: dict[str, EloRating] = {}
@@ -124,7 +124,7 @@ def replay_elo_history(
     return ratings, history
 
 
-def replay_elo_from_records(records: Sequence[Mapping[str, object]]) -> dict[str, EloRating]:
+def replay_elo_from_records(records: Sequence[Mapping[str, Any]]) -> dict[str, EloRating]:
     """Replay ordered active match records from 1500.0 and return final Elo ratings."""
     ratings, _ = replay_elo_history(records)
     return ratings

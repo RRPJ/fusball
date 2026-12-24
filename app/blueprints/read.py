@@ -5,10 +5,33 @@ from __future__ import annotations
 from string import capwords
 
 from flask import Blueprint, jsonify, request
-from services.domain_models import VALID_MATCH_MODES, VALID_RATING_SYSTEMS, VALID_SCOPES
+from flask.typing import ResponseReturnValue
+from services.domain_models import (
+    VALID_SCOPES,
+    MatchMode,
+    RatingSystem,
+)
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
+
+
+def _parse_rating_system(raw: str) -> RatingSystem | None:
+    if raw == "trueskill":
+        return "trueskill"
+    if raw == "elo":
+        return "elo"
+    return None
+
+
+def _parse_match_mode(raw: str) -> MatchMode | None:
+    if raw == "all":
+        return "all"
+    if raw == "singles":
+        return "singles"
+    if raw == "doubles":
+        return "doubles"
+    return None
 
 
 def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
@@ -51,7 +74,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
 
     @bp.get("/api/public/leaderboard")
     @bp.get("/api/leaderboard")
-    def leaderboard() -> object:
+    def leaderboard() -> ResponseReturnValue:
         denied = None if public_request() else ctx.require_read_access()
         if denied is not None:
             return denied
@@ -61,8 +84,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = request.args.get("system", default="trueskill", type=str)
-        if system not in VALID_RATING_SYSTEMS:
+        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        if system is None:
             return jsonify({"error": "invalid system"}), 400
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
@@ -92,7 +115,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"count": len(rows), "items": rows})
 
     @bp.get("/api/players")
-    def players() -> object:
+    def players() -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied
@@ -105,7 +128,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"count": len(names), "items": names})
 
     @bp.get("/api/presence")
-    def presence_get() -> object:
+    def presence_get() -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied
@@ -118,7 +141,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"count": len(active), "items": active})
 
     @bp.get("/api/h2h")
-    def h2h() -> object:
+    def h2h() -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied
@@ -135,7 +158,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify(store.query_h2h(p1, p2))
 
     @bp.get("/api/team-h2h")
-    def team_h2h() -> object:
+    def team_h2h() -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied
@@ -161,7 +184,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
 
     @bp.get("/api/public/stats")
     @bp.get("/api/stats")
-    def player_stats() -> object:
+    def player_stats() -> ResponseReturnValue:
         denied = None if public_request() else ctx.require_read_access()
         if denied is not None:
             return denied
@@ -169,8 +192,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = request.args.get("system", default="trueskill", type=str)
-        if system not in VALID_RATING_SYSTEMS:
+        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        if system is None:
             return jsonify({"error": "invalid system"}), 400
 
         store, error_response = ctx.resolve_write_store()
@@ -196,7 +219,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return jsonify({"error": str(exc)}), 400
 
     @bp.get("/api/player/<name>/history")
-    def player_history(name: str) -> object:
+    def player_history(name: str) -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied
@@ -214,7 +237,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
 
     @bp.get("/api/public/player/<name>/profile")
     @bp.get("/api/player/<name>/profile")
-    def player_profile(name: str) -> object:
+    def player_profile(name: str) -> ResponseReturnValue:
         denied = None if public_request() else ctx.require_read_access()
         if denied is not None:
             return denied
@@ -223,8 +246,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = request.args.get("system", default="trueskill", type=str)
-        if system not in VALID_RATING_SYSTEMS:
+        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        if system is None:
             return jsonify({"error": "invalid system"}), 400
         recent_limit = request.args.get("recent_limit", default=5, type=int)
         recent_limit = max(1, min(recent_limit, 10))
@@ -246,22 +269,25 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
-    def parse_analytics_filters():
+    def parse_analytics_filters() -> (
+        tuple[tuple[str, RatingSystem, MatchMode], None] | tuple[None, ResponseReturnValue]
+    ):
         scope = request.args.get("scope", default="all", type=str)
         if scope not in VALID_SCOPES:
             return None, (jsonify({"error": "invalid scope"}), 400)
-        system = request.args.get("system", default="trueskill", type=str)
-        if system not in VALID_RATING_SYSTEMS:
+        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        if system is None:
             return None, (jsonify({"error": "invalid system"}), 400)
-        mode = request.args.get("mode", default="all", type=str)
-        if mode not in VALID_MATCH_MODES:
+        mode = _parse_match_mode(request.args.get("mode", default="all", type=str))
+        if mode is None:
             return None, (jsonify({"error": "invalid mode"}), 400)
         return (scope, system, mode), None
 
     @bp.get("/api/public/analytics")
-    def public_analytics() -> object:
+    def public_analytics() -> ResponseReturnValue:
         parsed, invalid = parse_analytics_filters()
-        if invalid is not None:
+        if invalid is not None or parsed is None:
+            assert invalid is not None
             return invalid
         scope, system, mode = parsed
 
@@ -276,13 +302,14 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return jsonify({"error": str(exc)}), 400
 
     @bp.get("/api/public/h2h")
-    def public_h2h() -> object:
+    def public_h2h() -> ResponseReturnValue:
         p1 = request.args.get("p1", "").strip().lower()
         p2 = request.args.get("p2", "").strip().lower()
         if not p1 or not p2 or p1 == p2:
             return jsonify({"error": "two distinct player names required"}), 400
         parsed, invalid = parse_analytics_filters()
-        if invalid is not None:
+        if invalid is not None or parsed is None:
+            assert invalid is not None
             return invalid
         scope, system, mode = parsed
 
@@ -297,7 +324,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return jsonify({"error": str(exc)}), 400
 
     @bp.get("/api/odds")
-    def match_odds() -> object:
+    def match_odds() -> ResponseReturnValue:
         denied = ctx.require_read_access()
         if denied is not None:
             return denied

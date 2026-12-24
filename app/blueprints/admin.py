@@ -5,6 +5,7 @@ from __future__ import annotations
 from urllib.parse import unquote
 
 from flask import Blueprint, jsonify, request
+from flask.typing import ResponseReturnValue
 from services.phone_request_context import PhoneApiContext
 from services.store_contracts import LifecycleConflict, ReplayParityError
 
@@ -13,7 +14,7 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
     bp = Blueprint("admin", __name__)
 
     @bp.get("/api/admin/matches")
-    def admin_matches() -> object:
+    def admin_matches() -> ResponseReturnValue:
         denied = ctx.require_admin_access()
         if denied is not None:
             return denied
@@ -44,7 +45,7 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"count": len(enriched_items), "items": enriched_items})
 
     def _parse_admin_mutation_envelope() -> (
-        tuple[dict[str, object], str, str, None] | tuple[None, None, None, object]
+        tuple[dict[str, object], str, str, None] | tuple[None, None, None, ResponseReturnValue]
     ):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
@@ -77,7 +78,7 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return None, None, None, (jsonify({"error": "idempotency key is too long"}), 400)
         return payload, reason, request_id, None
 
-    def _change_match_lifecycle(match_id: str, target_status: str) -> object:
+    def _change_match_lifecycle(match_id: str, target_status: str) -> ResponseReturnValue:
         match_id = unquote(match_id)
         denied = ctx.require_admin_access()
         if denied is not None:
@@ -123,15 +124,15 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify(result)
 
     @bp.post("/api/admin/matches/<match_id>/void")
-    def void_match(match_id: str) -> object:
+    def void_match(match_id: str) -> ResponseReturnValue:
         return _change_match_lifecycle(match_id, "voided")
 
     @bp.post("/api/admin/matches/<match_id>/restore")
-    def restore_match(match_id: str) -> object:
+    def restore_match(match_id: str) -> ResponseReturnValue:
         return _change_match_lifecycle(match_id, "active")
 
     @bp.get("/api/admin/players")
-    def admin_players() -> object:
+    def admin_players() -> ResponseReturnValue:
         denied = ctx.require_admin_access()
         if denied is not None:
             return denied
@@ -145,7 +146,7 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"count": len(items), "items": items})
 
     @bp.get("/api/admin/players/<player_name>/deletion-preview")
-    def preview_player_deletion(player_name: str) -> object:
+    def preview_player_deletion(player_name: str) -> ResponseReturnValue:
         denied = ctx.require_admin_access()
         if denied is not None:
             return denied
@@ -168,7 +169,7 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify(preview)
 
     @bp.post("/api/admin/players/<player_name>/delete")
-    def delete_player(player_name: str) -> object:
+    def delete_player(player_name: str) -> ResponseReturnValue:
         denied = ctx.require_admin_access()
         if denied is not None:
             return denied

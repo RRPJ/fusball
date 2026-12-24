@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Literal, Sequence, overload
 
 from services.domain_models import (
     EloRating,
@@ -39,6 +39,27 @@ class PlayerRepository(ABC):
     @abstractmethod
     def get_player_ratings(self, names: Sequence[str]) -> dict[str, PlayerRating]:
         raise NotImplementedError
+
+    @overload
+    def leaderboard_ratings(
+        self,
+        scope: str,
+        system: Literal["trueskill"] = "trueskill",
+    ) -> dict[str, PlayerRating]: ...
+
+    @overload
+    def leaderboard_ratings(
+        self,
+        scope: str,
+        system: Literal["elo"],
+    ) -> dict[str, EloRating]: ...
+
+    @overload
+    def leaderboard_ratings(
+        self,
+        scope: str,
+        system: RatingSystem = "trueskill",
+    ) -> dict[str, PlayerRating] | dict[str, EloRating]: ...
 
     @abstractmethod
     def leaderboard_ratings(

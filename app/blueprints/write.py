@@ -6,6 +6,7 @@ import time
 from string import capwords
 
 from flask import Blueprint, jsonify, request
+from flask.typing import ResponseReturnValue
 from services.match_service import best_balanced_lineup
 from services.phone_request_context import PhoneApiContext
 from services.phone_validation import (
@@ -24,7 +25,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
     bp = Blueprint("write", __name__)
 
     @bp.post("/api/presence")
-    def presence_set() -> object:
+    def presence_set() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -62,7 +63,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         )
 
     @bp.post("/api/presence/clear")
-    def presence_clear() -> object:
+    def presence_clear() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -76,7 +77,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"ok": True, "count": 0})
 
     @bp.post("/api/lineup/random")
-    def random_lineup() -> object:
+    def random_lineup() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -104,7 +105,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify({"ok": True, "mode": mode, "selected": selected})
 
     @bp.post("/api/lineup/auto")
-    def auto_lineup() -> object:
+    def auto_lineup() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -149,7 +150,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         )
 
     @bp.post("/api/players")
-    def add_player() -> object:
+    def add_player() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -181,7 +182,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return jsonify(result), 201
 
     @bp.post("/api/matches")
-    def submit_match() -> object:
+    def submit_match() -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
