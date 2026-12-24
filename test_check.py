@@ -16,7 +16,7 @@ FAKE_PYTHON = "/fake/venv/python"
 
 
 def _make_fake_repo(root: Path, test_files: list[str]) -> Path:
-    for dirname in ("app", "api", "scripts"):
+    for dirname in ("app", "api", "tests", "scripts"):
         (root / dirname).mkdir(parents=True, exist_ok=True)
     (root / "scripts" / "smoke_check.py").write_text("print('ok')\n", encoding="utf-8")
     for filename in test_files:
@@ -84,6 +84,7 @@ class CheckRunnerTests(unittest.TestCase):
                 "api",
                 "test_alpha.py",
                 "test_beta.py",
+                "tests",
                 "scripts",
             ],
         )
@@ -98,6 +99,7 @@ class CheckRunnerTests(unittest.TestCase):
                 "api",
                 "test_alpha.py",
                 "test_beta.py",
+                "tests",
                 "scripts",
             ],
         )
@@ -142,6 +144,7 @@ class CheckRunnerTests(unittest.TestCase):
                     "app",
                     "api",
                     "test_alpha.py",
+                    "tests",
                     "scripts",
                 ],
                 [
@@ -152,6 +155,7 @@ class CheckRunnerTests(unittest.TestCase):
                     "app",
                     "api",
                     "test_alpha.py",
+                    "tests",
                     "scripts",
                 ],
             ],
@@ -167,6 +171,7 @@ class CheckRunnerTests(unittest.TestCase):
             (root / ".venv" / "test_ignored.py").write_text("", encoding="utf-8")
             (root / "sandbox").mkdir()
             (root / "sandbox" / "test_sandbox.py").write_text("", encoding="utf-8")
+            (root / "tests" / "browser_helper.py").write_text("", encoding="utf-8")
             (root / "test_added.py").write_text("", encoding="utf-8")
 
         exit_code, calls, _, _ = _invoke_with_fake_repo([], ["test_alpha.py"], setup_repo=populate)
@@ -176,6 +181,7 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(unittest_cmd[-2:], ["test_added", "test_alpha"])
         self.assertNotIn("test_ignored", unittest_cmd)
         self.assertNotIn("test_sandbox", unittest_cmd)
+        self.assertNotIn("browser_helper", unittest_cmd)
         self.assertEqual(
             ruff_cmd,
             [
@@ -187,6 +193,7 @@ class CheckRunnerTests(unittest.TestCase):
                 "api",
                 "test_added.py",
                 "test_alpha.py",
+                "tests",
                 "scripts",
             ],
         )
@@ -201,6 +208,7 @@ class CheckRunnerTests(unittest.TestCase):
                 "api",
                 "test_added.py",
                 "test_alpha.py",
+                "tests",
                 "scripts",
             ],
         )

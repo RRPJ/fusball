@@ -50,7 +50,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Ensure headless browser is available
+        run: |
+          set -euo pipefail
+          find_browser() {
+            for candidate in google-chrome chromium chromium-browser; do
+              if command -v "$candidate" >/dev/null 2>&1; then
+                command -v "$candidate"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          if ! BROWSER_BIN="$(find_browser)"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends chromium || sudo apt-get install -y --no-install-recommends chromium-browser
+            BROWSER_BIN="$(find_browser)"
+          fi
+
+          if [ -z "${BROWSER_BIN:-}" ]; then
+            echo "ERROR: No supported Chromium/Chrome browser binary found after installation." >&2
+            exit 1
+          fi
+
+          echo "Resolved browser binary: $BROWSER_BIN"
+          "$BROWSER_BIN" --version
+
       - name: Run smoke and regression suites
+        env:
+          FUSBALL_REQUIRE_BROWSER: "1"
         run: python scripts/check.py regression
 
   postgres-integration:

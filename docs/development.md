@@ -260,7 +260,7 @@ Windows PowerShell or Linux/macOS:
 ```powershell
 python scripts/check.py             # smoke, discovered unittest suite, ruff, and black --check
 python scripts/check.py regression  # smoke and discovered unittest suite (requires only requirements.txt)
-python scripts/check.py lint        # ruff and black --check over app, api, top-level test_*.py, and scripts
+python scripts/check.py lint        # ruff and black --check over app, api, top-level test_*.py, tests, and scripts
 ```
 
 `scripts/check.py` uses the active Python interpreter (`sys.executable`),
@@ -272,10 +272,19 @@ Windows git worktrees or unactivated PowerShell shells, run `scripts/check.py`
 and targeted commands via `.\scripts\py.ps1`; see
 [Windows Git Worktrees](#windows-git-worktrees).
 
-The public **Leaderboard** and phone match-entry browser regressions use Chromium,
-Google Chrome, or Microsoft Edge when available and are skipped if none is
-installed. The phone test runs against an isolated local store; it also
-simulates failed and conflicting submissions without changing the production API.
+The public **Leaderboard**, **Stats**, and phone browser regression suites share
+`tests/browser_helper.py` and support Google Chrome, Chromium, and Microsoft
+Edge (preferring Google Chrome or Chromium over Microsoft Edge when both are
+available). Local runs skip browser tests if no supported browser is installed.
+In CI (`CI` truthy) or when `FUSBALL_REQUIRE_BROWSER=1` is set, browser tests
+are mandatory and fail explicitly if no supported browser is found. Set
+`FUSBALL_BROWSER_BIN` to an explicit executable path to override auto-discovery;
+an invalid or non-executable `FUSBALL_BROWSER_BIN` always fails explicitly
+regardless of `CI`. The GitHub Actions `regression (3.11)` and
+`regression (3.14)` jobs verify or install Chrome/Chromium, log the resolved
+binary and version, and run with `FUSBALL_REQUIRE_BROWSER=1`. The phone browser
+suite runs against an isolated local store and also simulates failed and
+conflicting submissions without changing the production API.
 
 The PostgreSQL transaction tests (`python -m unittest test_neon_store.py`)
 require `TEST_DATABASE_URL`; without it, their database-backed cases are
