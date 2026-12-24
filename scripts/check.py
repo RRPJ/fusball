@@ -32,6 +32,15 @@ class StepResult:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class _RunContext:
+    repo_root: Path
+    python_executable: str
+    command_runner: CommandRunner
+    tool_checker: ToolChecker
+    stream: TextIO
+
+
 def _default_command_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, cwd=cwd, check=False)
 
@@ -48,6 +57,20 @@ def _lint_targets(test_files: Sequence[Path]) -> list[str]:
     return ["app", "api", *[p.name for p in test_files], "scripts"]
 
 
+def _announce_step(name: str, stream: TextIO) -> None:
+    print(f"==> Running {name}...", file=stream, flush=True)
+
+
+def _run_command_step(name: str, cmd: list[str], ctx: _RunContext) -> StepResult:
+    completed = ctx.command_runner(cmd, ctx.repo_root)
+    return StepResult(name=name, passed=completed.returncode == 0)
+
+
+def _fail_step(name: str, detail: str, stream: TextIO) -> StepResult:
+    print(f"ERROR: {detail}", file=stream, flush=True)
+    return StepResult(name=name, passed=False, detail=detail)
+
+
 def run_checks(
     mode: str = "all",
     *,
@@ -60,56 +83,65 @@ def run_checks(
     if mode not in VALID_MODES:
         raise ValueError(f"Unsupported check mode: {mode!r}")
 
-    out = stream if stream is not None else sys.stdout
-    test_files = _discover_test_files(repo_root)
+    ctx = _RunContext(
+        repo_root=repo_root,
+        python_executable=python_executable,
+        command_runner=command_runner,
+        tool_checker=tool_checker,
+        stream=stream if stream is not None else sys.stdout,
+    )
+    test_files = _discover_test_files(ctx.repo_root)
     lint_targets = _lint_targets(test_files)
 
     results: list[StepResult] = []
     if mode in ("all", "regression"):
-        print("==> Running smoke...", file=out, flush=True)
-        smoke_cmd = [python_executable, str(repo_root / "scripts" / "smoke_check.py")]
-        smoke_completed = command_runner(smoke_cmd, repo_root)
-        results.append(StepResult(name="smoke", passed=smoke_completed.returncode == 0))
+        _announce_step("smoke", ctx.stream)
+        smoke_cmd = [ctx.python_executable, str(ctx.repo_root / "scripts" / "smoke_check.py")]
+        results.append(_run_command_step("smoke", smoke_cmd, ctx))
 
-        print("==> Running unittest...", file=out, flush=True)
+        _announce_step("unittest", ctx.stream)
         if not test_files:
-            detail = f"No top-level test_*.py modules discovered in {repo_root}"
-            print(f"ERROR: {detail}", file=out, flush=True)
-            results.append(StepResult(name="unittest", passed=False, detail=detail))
+            results.append(
+                _fail_step(
+                    "unittest",
+                    f"No top-level test_*.py modules discovered in {ctx.repo_root}",
+                    ctx.stream,
+                )
+            )
         else:
             unittest_cmd = [
-                python_executable,
+                ctx.python_executable,
                 "-c",
                 _UNITTEST_RUNNER_SNIPPET,
                 *[p.stem for p in test_files],
             ]
-            unittest_completed = command_runner(unittest_cmd, repo_root)
-            results.append(StepResult(name="unittest", passed=unittest_completed.returncode == 0))
+            results.append(_run_command_step("unittest", unittest_cmd, ctx))
 
     if mode in ("all", "lint"):
         for name, cmd in (
-            ("ruff", [python_executable, "-m", "ruff", "check", *lint_targets]),
-            ("black", [python_executable, "-m", "black", "--check", *lint_targets]),
+            ("ruff", [ctx.python_executable, "-m", "ruff", "check", *lint_targets]),
+            ("black", [ctx.python_executable, "-m", "black", "--check", *lint_targets]),
         ):
-            print(f"==> Running {name}...", file=out, flush=True)
-            if not tool_checker(name):
-                detail = (
-                    f"'{name}' is not installed in {python_executable}. "
-                    "Install dev dependencies with: pip install -r requirements-dev.txt"
+            _announce_step(name, ctx.stream)
+            if not ctx.tool_checker(name):
+                results.append(
+                    _fail_step(
+                        name,
+                        f"'{name}' is not installed in {ctx.python_executable}. "
+                        "Install dev dependencies with: pip install -r requirements-dev.txt",
+                        ctx.stream,
+                    )
                 )
-                print(f"ERROR: {detail}", file=out, flush=True)
-                results.append(StepResult(name=name, passed=False, detail=detail))
                 continue
-            completed = command_runner(cmd, repo_root)
-            results.append(StepResult(name=name, passed=completed.returncode == 0))
+            results.append(_run_command_step(name, cmd, ctx))
 
-    print("\nVerification summary:", file=out, flush=True)
+    print("\nVerification summary:", file=ctx.stream, flush=True)
     for result in results:
         status = "PASS" if result.passed else "FAIL"
         line = f"  [{status}] {result.name}"
         if result.detail:
             line = f"{line}: {result.detail}"
-        print(line, file=out, flush=True)
+        print(line, file=ctx.stream, flush=True)
 
     return 0 if all(r.passed for r in results) else 1
 
