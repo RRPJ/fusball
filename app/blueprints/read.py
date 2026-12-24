@@ -10,28 +10,12 @@ from services.domain_models import (
     VALID_SCOPES,
     MatchMode,
     RatingSystem,
+    parse_match_mode,
+    parse_rating_system,
 )
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
-
-
-def _parse_rating_system(raw: str) -> RatingSystem | None:
-    if raw == "trueskill":
-        return "trueskill"
-    if raw == "elo":
-        return "elo"
-    return None
-
-
-def _parse_match_mode(raw: str) -> MatchMode | None:
-    if raw == "all":
-        return "all"
-    if raw == "singles":
-        return "singles"
-    if raw == "doubles":
-        return "doubles"
-    return None
 
 
 def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
@@ -84,7 +68,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return jsonify({"error": "invalid system"}), 400
         store, error_response = ctx.resolve_write_store()
@@ -192,7 +176,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return jsonify({"error": "invalid system"}), 400
 
@@ -246,7 +230,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in {"all", "this_quarter", "this_month", "this_week"}:
             return jsonify({"error": "invalid scope"}), 400
-        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return jsonify({"error": "invalid system"}), 400
         recent_limit = request.args.get("recent_limit", default=5, type=int)
@@ -275,10 +259,10 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         scope = request.args.get("scope", default="all", type=str)
         if scope not in VALID_SCOPES:
             return None, (jsonify({"error": "invalid scope"}), 400)
-        system = _parse_rating_system(request.args.get("system", default="trueskill", type=str))
+        system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return None, (jsonify({"error": "invalid system"}), 400)
-        mode = _parse_match_mode(request.args.get("mode", default="all", type=str))
+        mode = parse_match_mode(request.args.get("mode", default="all", type=str))
         if mode is None:
             return None, (jsonify({"error": "invalid mode"}), 400)
         return (scope, system, mode), None

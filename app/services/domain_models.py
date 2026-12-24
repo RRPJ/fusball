@@ -17,18 +17,36 @@ MatchMode = Literal["all", "singles", "doubles"]
 VALID_MATCH_MODES = frozenset({"all", "singles", "doubles"})
 
 
+def parse_rating_system(value: str) -> RatingSystem | None:
+    if value == "trueskill":
+        return "trueskill"
+    if value == "elo":
+        return "elo"
+    return None
+
+
+def parse_match_mode(value: str) -> MatchMode | None:
+    if value == "all":
+        return "all"
+    if value == "singles":
+        return "singles"
+    if value == "doubles":
+        return "doubles"
+    return None
+
+
 def validate_scope(scope: str) -> None:
     if scope not in VALID_SCOPES:
         raise ValueError(f"unsupported scope: {scope}")
 
 
 def validate_rating_system(system: str) -> None:
-    if system not in VALID_RATING_SYSTEMS:
+    if parse_rating_system(system) is None:
         raise ValueError(f"unsupported rating system: {system}")
 
 
 def validate_match_mode(mode: str) -> None:
-    if mode not in VALID_MATCH_MODES:
+    if parse_match_mode(mode) is None:
         raise ValueError(f"unsupported match mode: {mode}")
 
 

@@ -28,12 +28,14 @@ Follow [docs/data-safety.md](docs/data-safety.md) as the single source of truth 
 ## Automated Checks
 
 Run `python scripts/check.py` locally to execute the full smoke, discovered
-regression, Ruff, and Black checks; see [docs/development.md](docs/development.md)
-for targeted checks and operational verification.
+regression, Ruff, Black, and `mypy` checks, and `npm run lint:js` (after
+`npm ci`) to lint standalone browser and browser-test JavaScript files; see
+[docs/development.md](docs/development.md) for targeted checks and operational
+verification.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs:
 
-- `python scripts/check.py lint` (Ruff and Black) on Python 3.11.
+- `python scripts/check.py lint` (Ruff, Black, and `mypy`) on Python 3.11 and `npm run lint:js` (ESLint) on Node 22 LTS under the `lint` job.
 - `python scripts/check.py regression` (smoke check and all discovered top-level `test_*.py` suites) on Python 3.11 and 3.14.
 - `test_neon_store.py` against PostgreSQL 17 on Python 3.11 to verify transaction rollback behavior.
 
@@ -41,7 +43,7 @@ for targeted checks and operational verification.
 
 - [ ] Relevant targeted tests pass.
 - [ ] Full smoke/regression matrix passes for cross-cutting changes.
-- [ ] Ruff and Black checks pass.
+- [ ] Ruff, Black, `mypy`, and `npm run lint:js` checks pass.
 - [ ] Auth, role, locking, idempotency, replay, presence, and readiness behavior remain correct where affected.
 - [ ] Local shelve changes have a backup and compatibility/rollback notes.
 - [ ] Neon changes use ordered migrations and include integrity plus isolated restore-readiness evidence.
