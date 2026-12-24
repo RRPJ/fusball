@@ -45,15 +45,15 @@ class BrowserDumpResult:
 
 
 class BrowserConfigurationError(AssertionError):
-    """Raised when browser configuration is invalid."""
+    pass
 
 
 class BrowserExecutionError(AssertionError):
-    """Raised when a headless browser run exits with a non-zero status."""
+    pass
 
 
 class BrowserTimeoutError(BrowserExecutionError):
-    """Raised when a headless browser run exceeds its timeout."""
+    pass
 
 
 def _is_truthy(value: str | None) -> bool:
@@ -155,25 +155,18 @@ def find_browser(
             f"FUSBALL_BROWSER_BIN points to a missing or non-executable browser: {override!r}"
         )
 
-    for name in _CHROME_PATH_NAMES:
-        found = which(name)
-        if found and check_exec(Path(found)):
-            return found
-
-    if platform == "win32":
-        for path in _windows_chrome_candidates(active_env):
-            if check_exec(path):
-                return str(path)
-
-    for name in _EDGE_PATH_NAMES:
-        found = which(name)
-        if found and check_exec(Path(found)):
-            return found
-
-    if platform == "win32":
-        for path in _windows_edge_candidates(active_env):
-            if check_exec(path):
-                return str(path)
+    for path_names, windows_candidates_fn in (
+        (_CHROME_PATH_NAMES, _windows_chrome_candidates),
+        (_EDGE_PATH_NAMES, _windows_edge_candidates),
+    ):
+        for name in path_names:
+            found = which(name)
+            if found and check_exec(Path(found)):
+                return found
+        if platform == "win32":
+            for path in windows_candidates_fn(active_env):
+                if check_exec(path):
+                    return str(path)
 
     return None
 
@@ -222,8 +215,11 @@ def _coerce_text(chunk: str | bytes | None) -> str:
     return chunk
 
 
-def _combine_stream_chunks(first: str | bytes | None, second: str | bytes | None) -> str:
-    return f"{_coerce_text(first)}{_coerce_text(second)}"
+def _select_stream_output(initial: str | bytes | None, post: str | bytes | None) -> str:
+    # Prefer post-kill communicate() output because CPython retains pre-timeout
+    # chunks in the Popen buffer on both Windows and POSIX.
+    post_text = _coerce_text(post)
+    return post_text if post_text else _coerce_text(initial)
 
 
 def _bound_snippet(text: str, limit: int = _STDERR_SNIPPET_LIMIT) -> str:
@@ -255,8 +251,8 @@ def _close_pipes(proc: Any) -> None:
 
 def _terminate_process_tree(proc: Any) -> None:
     pid = getattr(proc, "pid", None)
-    if os.name == "nt":
-        if pid is not None:
+    if pid is not None:
+        if os.name == "nt":
             try:
                 subprocess.run(
                     ["taskkill", "/PID", str(pid), "/T", "/F"],
@@ -267,21 +263,14 @@ def _terminate_process_tree(proc: Any) -> None:
                 )
             except (OSError, subprocess.SubprocessError):
                 pass
-        if proc.poll() is None:
+        else:
             try:
-                proc.kill()
+                os.killpg(pid, signal.SIGKILL)
+                return
+            except ProcessLookupError:
+                return
             except OSError:
                 pass
-        return
-
-    if pid is not None:
-        try:
-            os.killpg(pid, signal.SIGKILL)
-            return
-        except ProcessLookupError:
-            return
-        except OSError:
-            pass
     if proc.poll() is None:
         try:
             proc.kill()
@@ -321,21 +310,18 @@ def run_headless_dom_dump(
     virtual_time_budget_ms: int = 15000,
     window_size: str | None = None,
     timeout: float = 60.0,
-    user_data_dir: Path | None = None,
-    env: Mapping[str, str] | None = None,
     popen_factory: Callable[..., Any] = subprocess.Popen,
     process_tree_killer: Callable[[Any], None] | None = None,
 ) -> BrowserDumpResult:
     killer = _terminate_process_tree if process_tree_killer is None else process_tree_killer
-    base_env = os.environ if env is None else env
 
     with TemporaryDirectory(prefix="fusball-browser-") as run_dir:
         run_path = Path(run_dir)
-        profile_dir = user_data_dir if user_data_dir is not None else run_path / "profile"
+        profile_dir = run_path / "profile"
         temp_dir = run_path / "tmp"
         temp_dir.mkdir(parents=True, exist_ok=True)
         proc_env = {
-            **base_env,
+            **os.environ,
             "TEMP": str(temp_dir),
             "TMP": str(temp_dir),
             "TMPDIR": str(temp_dir),
@@ -371,8 +357,8 @@ def run_headless_dom_dump(
                 except subprocess.TimeoutExpired:
                     _close_pipes(proc)
                     post_stdout, post_stderr = "", ""
-                stdout = _combine_stream_chunks(exc.stdout, post_stdout)
-                stderr = _combine_stream_chunks(exc.stderr, post_stderr)
+                stdout = _select_stream_output(exc.stdout, post_stdout)
+                stderr = _select_stream_output(exc.stderr, post_stderr)
                 stdout_status = f"received ({len(stdout)} chars)" if stdout else "empty"
                 marker_status = _describe_data_test_result(stdout)
                 raise BrowserTimeoutError(

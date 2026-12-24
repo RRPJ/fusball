@@ -343,13 +343,41 @@ class HeadlessDomDumpTests(unittest.TestCase):
         self.assertIn("empty", message.lower())
         self.assertIn("not found", message.lower())
 
+    def test_timeout_diagnostics_do_not_duplicate_posix_retained_buffer_output(self) -> None:
+        pre_stdout = '<body data-test-result="pass">done</body>'
+        pre_stderr = "UNIQUE_STDERR_LINE"
+
+        def fake_popen(cmd: list[str], **kwargs: object) -> _FakeProcess:
+            return _FakeProcess(
+                timeout_exc=subprocess.TimeoutExpired(
+                    cmd=cmd,
+                    timeout=15,
+                    output=pre_stdout,
+                    stderr=pre_stderr,
+                ),
+                post_kill_stdout=pre_stdout + "\n",
+                post_kill_stderr=pre_stderr + "\npost-kill",
+            )
+
+        with self.assertRaises(BrowserTimeoutError) as ctx:
+            run_headless_dom_dump(
+                "http://127.0.0.1:8123/posix-check",
+                browser="/usr/bin/google-chrome",
+                timeout=15,
+                popen_factory=fake_popen,
+                process_tree_killer=lambda proc: proc.kill(),
+            )
+
+        message = str(ctx.exception)
+        self.assertIn(f"received ({len(pre_stdout) + 1} chars)", message)
+        self.assertEqual(message.count("UNIQUE_STDERR_LINE"), 1)
+        self.assertIn("post-kill", message)
+
     def test_real_subprocess_timeout_terminates_parent_and_child_and_captures_partial_output(
         self,
     ) -> None:
-        child_pid_file_holder: list[Path] = []
         with TemporaryDirectory(prefix="fusball-timeout-test-") as tmpdir:
             child_pid_file = Path(tmpdir) / "child.pid"
-            child_pid_file_holder.append(child_pid_file)
             hang_script = (
                 "import pathlib, subprocess, sys, time; "
                 "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
