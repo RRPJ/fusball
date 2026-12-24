@@ -25,6 +25,10 @@ python -m pip install --upgrade pip
 pip install -r requirements-dev.txt
 ```
 
+In linked Windows git worktrees without a local `.venv`, use `.\scripts\py.ps1`
+to reuse the primary checkout's `.venv` automatically (or create a worktree-local
+`.venv` to override it); see [Windows Git Worktrees](#windows-git-worktrees).
+
 Linux/macOS:
 
 ```bash
@@ -263,7 +267,10 @@ python scripts/check.py lint        # ruff and black --check over app, api, top-
 anchors discovery to the repository root, automatically picks up top-level
 `test_*.py` modules (failing if zero tests are discovered), runs all selected
 steps before printing a pass/fail summary, and exits non-zero if any step
-fails or if `ruff`/`black` is missing in `lint` or default mode.
+fails or if `ruff`/`black` is missing in `lint` or default mode. In linked
+Windows git worktrees or unactivated PowerShell shells, run `scripts/check.py`
+and targeted commands via `.\scripts\py.ps1`; see
+[Windows Git Worktrees](#windows-git-worktrees).
 
 The public **Leaderboard** and phone match-entry browser regressions use Chromium,
 Google Chrome, or Microsoft Edge when available and are skipped if none is
@@ -286,6 +293,31 @@ Optional hooks:
 ```powershell
 pre-commit install
 ```
+
+### Windows Git Worktrees
+
+Linked Windows git worktrees (for example `fusball.worktrees\<branch>`) do not
+copy the gitignored `.venv` directory, and unactivated PowerShell shells hit the
+Windows Store `python` stub. Run repository Python commands through
+`.\scripts\py.ps1`, which works from the repository root or any subdirectory in
+both PowerShell 7 (`pwsh`) and Windows PowerShell 5.1 (`powershell`):
+
+```powershell
+.\scripts\py.ps1 scripts/check.py
+.\scripts\py.ps1 -m unittest test_stats.py
+.\scripts\py.ps1 -m ruff check app
+.\scripts\py.ps1 -m black --check app
+```
+
+`.\scripts\py.ps1` resolves `.venv\Scripts\python.exe` in two steps:
+
+1. The current checkout or worktree's `.venv\Scripts\python.exe` first, so an
+   explicitly created worktree-local `.venv` overrides the shared primary `.venv`.
+2. Otherwise, the primary checkout's `.venv\Scripts\python.exe` resolved via
+   `git rev-parse --git-common-dir`.
+
+If neither interpreter exists, `.\scripts\py.ps1` exits non-zero with setup
+instructions instead of falling back to global `py` or the Windows Store stub.
 
 ## Rollout Evidence
 

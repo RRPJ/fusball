@@ -26,6 +26,7 @@ Use the root glossary and ADR workflow in [docs/agents/domain.md](../docs/agents
 ## Verification
 
 - Canonical local check (smoke, discovered top-level `unittest` suites, Ruff, and Black): `python scripts/check.py` (supports `regression` and `lint` modes).
+- In Windows git worktrees (or unactivated shells), run Python commands through `.\scripts\py.ps1` (for example `.\scripts\py.ps1 scripts/check.py`); see [docs/development.md](../docs/development.md#windows-git-worktrees).
 - For targeted test commands, PostgreSQL integration (`test_neon_store.py`), live-server auth smoke, and Neon migration/integrity checks, see [docs/development.md](../docs/development.md).
 
 ## Hard Invariants
