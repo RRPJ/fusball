@@ -7,8 +7,6 @@
 3. Keep changes small and behavior-preserving unless gameplay or an API contract is intentionally changing.
 4. Run the smallest relevant checks, then the CI-equivalent matrix before opening a high-risk PR.
 
-Never point local experiments, Vercel Preview, migration tests, or restore drills at production Neon.
-
 ## Communication Expectation
 
 - Explain what changed, why, validation performed, and known trade-offs.
@@ -18,16 +16,14 @@ Never point local experiments, Vercel Preview, migration tests, or restore drill
 
 ## Coding Standards
 
-- Use `docs/development.md` as the source of truth for setup, lint, format, and pre-commit commands.
-- Preserve offense-first internal rating/team ordering even though the phone UI displays doubles as Defense + Offense.
-- Add concise docstrings only when a changed function's intent is not immediately obvious.
+- Follow [CODING_STANDARDS.md](CODING_STANDARDS.md) for review-stage judgement calls (async UI state coherence, browser JS helper boundaries, shared replay/**Rating system** helpers, doc-sync triggers, domain vocabulary, and comment restraint).
+- Use [docs/development.md](docs/development.md#regression-and-style-checks) as the single source of truth for setup, lint, format, and pre-commit commands.
 
 ## Data Safety Requirements
 
-- Run `python scripts/backup_state.py` before changing local persistence logic or data-shape assumptions, and separately preserve `match_events*` and `rating_baselines*` because the script does not currently copy those lifecycle shelves.
-- Put hosted schema changes in ordered, checksum-verified files under `scripts/sql/migrations/`; never rewrite an applied migration.
-- Document migration, integrity, encrypted-export, isolated-restore, rollback, and rollout impact in [docs/data-safety.md](docs/data-safety.md).
-- Verify Neon-sensitive changes against an isolated database with the relevant migration, store, integrity, parity, export, and restore-drill checks.
+Never point local experiments, Vercel Preview, migration tests, or restore drills at production Neon.
+
+Follow [docs/data-safety.md](docs/data-safety.md) as the single source of truth for local shelve backups, ordered Neon SQL migrations, integrity checks, encrypted exports, isolated restore drills, and rollout gates.
 
 ## Automated Checks
 
