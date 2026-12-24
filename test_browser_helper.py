@@ -139,8 +139,10 @@ class BrowserDiscoveryTests(unittest.TestCase):
         self.assertEqual(resolved, "/usr/bin/chromium")
 
     def test_auto_discovery_prefers_windows_chrome_install_over_edge_on_path_or_disk(self) -> None:
-        chrome_path = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-        edge_path = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        chrome_path = Path(r"C:\Program Files") / "Google" / "Chrome" / "Application" / "chrome.exe"
+        edge_path = (
+            Path(r"C:\Program Files (x86)") / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        )
 
         resolved = find_browser(
             env={
@@ -154,7 +156,9 @@ class BrowserDiscoveryTests(unittest.TestCase):
         self.assertEqual(resolved, str(chrome_path))
 
     def test_auto_discovery_falls_back_to_edge_when_chrome_unavailable(self) -> None:
-        edge_path = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        edge_path = (
+            Path(r"C:\Program Files (x86)") / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        )
 
         resolved = find_browser(
             env={"PROGRAMFILES(X86)": r"C:\Program Files (x86)"},
