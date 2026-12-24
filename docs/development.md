@@ -278,6 +278,13 @@ expansion performed by the CI shell. On Linux/macOS, the equivalent commands
 are `ruff check app api test_*.py scripts` and
 `black --check app api test_*.py scripts`.
 
+`master` is protected by a GitHub Ruleset requiring pull requests, up-to-date
+branches before merging, and all four GitHub Actions checks from
+`.github/workflows/ci.yml`: `lint`, `regression (3.11)`, `regression (3.14)`,
+and `postgres-integration`. The ruleset requires `0` human approvals, blocks
+force pushes and branch deletion, and allows Repository Admin emergency bypass.
+`Vercel` preview checks remain non-required and are not substitutes for CI.
+
 Optional hooks:
 
 ```powershell
