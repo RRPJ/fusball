@@ -403,8 +403,11 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
 
         stats = store.query_player_stats(scope="this_week", system="elo")
         self.assertEqual(stats["alice"]["improved"], 18)
+        self.assertEqual(stats["alice"]["form_score"], 0.6)
+        self.assertEqual(stats["bob"]["form_score"], 0.4)
         profile = store.query_player_profile("alice", scope="all", system="elo")
         self.assertEqual(profile["trend"], {"offense": 18, "defense": 18})
+        self.assertEqual(profile["summary"]["form_score"], 0.6)
 
         store.change_match_status(
             submitted["match_id"],
@@ -415,6 +418,9 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
             expected_version=1,
         )
         self.assertEqual(load_leaderboard(store, scope="all", system="elo"), [])
+        self.assertIsNone(
+            store.query_player_profile("alice", scope="all", system="elo")["summary"]["form_score"]
+        )
 
     def test_delete_player_atomically_recomputes_snapshots_and_passes_export_restore(self) -> None:
         store = NeonWriteStore(self.database_url)

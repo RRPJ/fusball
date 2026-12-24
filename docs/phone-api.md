@@ -45,7 +45,7 @@ The public page uses `GET /api/public/leaderboard`, `GET /api/public/stats`,
 and `GET /api/public/player/<name>/profile`. They accept the same `scope`,
 `system`, `limit`, and `recent_limit` parameters as their corresponding
 existing read endpoints, with the same ordering, limits, and error responses. Stats exposes
-only win rate, streak, improved, and recent form. The leaderboard and profile
+only win rate, streak, improved, form score, and recent form. The leaderboard and profile
 responses allowlist public presentation fields and omit internal rating means
 and uncertainties. Public leaderboard rows include `player_id`, the canonical
 identifier for stats keys and profile paths; `name` remains the formatted
@@ -306,6 +306,17 @@ Invalid `scope` or `system` returns `400`. Under `system=elo`, `improved`
 reports the rounded whole-number net all-time Total Elo change during the
 selected period.
 
+Each active player entry includes `form_score` (`round((wins + 0.5 * (5 - played)) / 5, 3)`
+in `[0.0, 1.0]`, computed strictly from the player's last five active matches
+in `recent_form_5` and independent of `system`) alongside `win_rate` and
+`recent_form_5`. Both the public and phone **Leaderboard** views sort the
+**Form** metric by placing active players above zero-match (`—`) players, then
+`form_score` descending, then left-padded 5-slot recency order from most recent
+slot backward (`W > · > L`), then matches played in the 5-match window
+descending, and finally overall rating `position` ascending. Older cached
+snapshots lacking `form_score` degrade gracefully by deriving the score from
+`recent_form_5`.
+
 ### `GET /api/player/<name>/profile`
 
 Query parameters:
@@ -314,7 +325,10 @@ Query parameters:
 - `system`: `trueskill` (default) or `elo`
 - `recent_limit`: clamped to `1`-`10`; default `5`
 
-Invalid `scope` or `system` returns `400`. Under `system=elo`, `recent_matches`
+Invalid `scope` or `system` returns `400`. `summary` includes `form_score`
+(`float | null`, `null` when the player has zero matches in the selected
+period) alongside `games`, `wins`, `win_rate`, `streak`, `recent_form_5`, and
+`last_match`. Under `system=elo`, `recent_matches`
 deltas and `trend` report rounded whole-number all-time Elo deltas for matches
 in the selected scope (`0` for the unplayed role in doubles).
 

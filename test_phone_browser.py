@@ -688,3 +688,218 @@ class PhoneBrowserTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
                 server.server_close()
+
+    def test_phone_leaderboard_form_sorting_display_and_legacy_stats(self) -> None:
+        import shelve
+
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = (
+            str(edge)
+            if edge.is_file()
+            else shutil.which("chromium") or shutil.which("google-chrome")
+        )
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required")
+
+        ordered_players = [
+            "nostats1",
+            "cold",
+            "lww_early",
+            "wwwll",
+            "wlwwl",
+            "wwl",
+            "wlw",
+            "lww_late",
+            "single_w",
+            "wllww",
+            "wwwl",
+            "emptyform",
+            "ww",
+            "lwww",
+            "wwwwl",
+            "www",
+            "wwww",
+            "hot",
+            "wwll",
+            "wl",
+            "lw",
+            "llww",
+        ]
+
+        class Store(ShelveWriteStore):
+            def leaderboard_ratings(self, scope: str = "all", system: str = "trueskill"):
+                return {
+                    name: (
+                        trueskill.Rating(mu=60.0 - idx, sigma=1.0),
+                        trueskill.Rating(mu=60.0 - idx, sigma=1.0),
+                    )
+                    for idx, name in enumerate(ordered_players)
+                }
+
+            def query_player_stats(self, scope: str = "all", system: str = "trueskill"):
+                def stat(win_rate: float, streak: int, form_score: float | None, form: str) -> dict:
+                    return {
+                        "win_rate": win_rate,
+                        "streak": streak,
+                        "improved": 0,
+                        "form_score": form_score,
+                        "recent_form_5": form,
+                    }
+
+                if scope == "this_month":
+                    # Legacy payload shape without form_score.
+                    def legacy(win_rate: float, streak: int, form: str) -> dict:
+                        return {
+                            "win_rate": win_rate,
+                            "streak": streak,
+                            "improved": 0,
+                            "recent_form_5": form,
+                        }
+
+                    return {
+                        "cold": legacy(0.95, 0, "LLLLL"),
+                        "wwl": legacy(0.667, 0, "WWL"),
+                        "wlw": legacy(0.667, 1, "WLW"),
+                        "lww_early": legacy(0.667, 2, "LWW"),
+                        "hot": legacy(0.50, 5, "WWWWW"),
+                    }
+                return {
+                    "cold": stat(0.90, 0, 0.0, "LLLLL"),
+                    "hot": stat(0.50, 5, 1.0, "WWWWW"),
+                    "wwww": stat(0.50, 4, 0.9, "WWWW"),
+                    "www": stat(0.50, 3, 0.8, "WWW"),
+                    "wwwwl": stat(0.95, 0, 0.8, "WWWWL"),
+                    "lwww": stat(0.75, 3, 0.7, "LWWW"),
+                    "ww": stat(1.00, 2, 0.7, "WW"),
+                    "wwwl": stat(0.75, 0, 0.7, "WWWL"),
+                    "lww_early": stat(0.667, 2, 0.6, "LWW"),
+                    "lww_late": stat(0.667, 2, 0.6, "LWW"),
+                    "wllww": stat(0.60, 2, 0.6, "WLLWW"),
+                    "single_w": stat(1.00, 1, 0.6, "W"),
+                    "wlw": stat(0.667, 1, 0.6, "WLW"),
+                    "wwl": stat(0.667, 0, 0.6, "WWL"),
+                    "wlwwl": stat(0.60, 0, 0.6, "WLWWL"),
+                    "wwwll": stat(0.60, 0, 0.6, "WWWLL"),
+                    "llww": stat(0.50, 2, 0.5, "LLWW"),
+                    "lw": stat(0.50, 1, 0.5, "LW"),
+                    "wl": stat(0.50, 0, 0.5, "WL"),
+                    "wwll": stat(0.50, 0, 0.5, "WWLL"),
+                    "emptyform": stat(0.0, 0, None, ""),
+                }
+
+        with TemporaryDirectory(prefix=".phone-form-test-", dir=ROOT) as directory:
+            db_dir = Path(directory)
+            with shelve.open(str(db_dir / "playerdb")) as players:
+                for name in ordered_players:
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+            app = create_app(db_dir=db_dir, operator_token="test-token", write_store=Store(db_dir))
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = """
+                    window.addEventListener('load', async () => {
+                      const waitFor = async (predicate, message) => {
+                        for (let i = 0; i < 200; i++) {
+                          if (predicate()) return;
+                          await new Promise((r) => setTimeout(r, 50));
+                        }
+                        throw new Error(message);
+                      };
+                      try {
+                        const body = document.getElementById('leaderboardBody');
+                        await waitFor(
+                          () => body.querySelectorAll('.profile-toggle').length === 22,
+                          'standings',
+                        );
+                        document.getElementById('sortFormBtn').click();
+                        await waitFor(
+                          () => state.playerStatsScope === 'all' && state.playerStats !== null,
+                          'form stats',
+                        );
+                        const rows = [...body.querySelectorAll('tr.lrow')];
+                        const names = rows.map(
+                          r => r.querySelector('.profile-toggle').textContent.toLowerCase(),
+                        );
+                        const expected = [
+                          'hot', 'wwww', 'www', 'wwwwl', 'lwww', 'ww', 'wwwl',
+                          'lww_early', 'lww_late', 'wllww', 'single_w', 'wlw', 'wwl',
+                          'wlwwl', 'wwwll', 'llww', 'lw', 'wl', 'wwll', 'cold',
+                          'nostats1', 'emptyform',
+                        ];
+                        if (names.join(',') !== expected.join(',')) {
+                          throw new Error('phone form order mismatch: ' + names.join(','));
+                        }
+                        const cells = rows.map(
+                          r => r.lastElementChild.textContent.replace(/\\s+/g, ''),
+                        );
+                        const expectedCells = [
+                          'WWWWW', 'WWWW', 'WWW', 'WWWWL', 'LWWW', 'WW', 'WWWL',
+                          'LWW', 'LWW', 'WLLWW', 'W', 'WLW', 'WWL', 'WLWWL', 'WWWLL',
+                          'LLWW', 'LW', 'WL', 'WWLL', 'LLLLL', '\\u2014', '\\u2014',
+                        ];
+                        if (cells.join('|') !== expectedCells.join('|')) {
+                          throw new Error('phone form display mismatch: ' + cells.join('|'));
+                        }
+                        if (rows[0].lastElementChild.querySelectorAll('span.form-w').length !== 5) {
+                          throw new Error('expected 5 W badge spans on top row');
+                        }
+
+                        // Legacy stats without form_score still sort cleanly.
+                        document.getElementById('filterThisMonthBtn').click();
+                        await waitFor(
+                          () => state.playerStatsScope === 'this_month'
+                            && state.playerStats !== null,
+                          'legacy stats',
+                        );
+                        const legacyRows = [...body.querySelectorAll('tr.lrow')];
+                        const legacyTop6 = legacyRows.slice(0, 6).map(
+                          r => r.querySelector('.profile-toggle').textContent.toLowerCase(),
+                        );
+                        if (legacyTop6.join(',') !== 'hot,lww_early,wlw,wwl,cold,nostats1') {
+                          throw new Error(
+                            'legacy phone form order mismatch: ' + legacyTop6.join(','),
+                          );
+                        }
+                        document.body.dataset.testResult = 'pass';
+                      } catch (err) {
+                        document.body.dataset.testResult = `fail: ${err.message}`;
+                      }
+                    });
+                    """
+                    html = response.get_data(as_text=True).replace(
+                        "</body>", f"<script>{script}</script></body>"
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_server("127.0.0.1", 0, app, threaded=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    [
+                        browser,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--disable-extensions",
+                        f"--user-data-dir={db_dir / 'browser'}",
+                        "--virtual-time-budget=15000",
+                        "--dump-dom",
+                        f"http://127.0.0.1:{server.server_port}/phone",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=60,
+                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
+                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()

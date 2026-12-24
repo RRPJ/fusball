@@ -1041,5 +1041,143 @@ class EloCalculationAndReplayTests(unittest.TestCase):
                 )
 
 
+class FormScoreTests(unittest.TestCase):
+    def test_form_score_uses_last_five_neutral_fill_with_system_and_store_parity(self) -> None:
+        from services.match_history import (
+            query_player_profile_from_records,
+            query_player_stats_from_records,
+        )
+        from services.phone_write_store import NeonWriteStore
+
+        def make_record(idx: int, winner: str, loser: str) -> dict:
+            rating = {
+                "offense_mu": 25.0,
+                "offense_sigma": 8.333,
+                "defense_mu": 25.0,
+                "defense_sigma": 8.333,
+            }
+            return {
+                "id": f"m{idx:02d}",
+                "timestamp": f"2026-06-01T10:{idx:02d}:00.000000Z",
+                "team1": [winner],
+                "team2": [loser],
+                "winner": [winner],
+                "score1": 5,
+                "score2": 3,
+                "status": "active",
+                "players": [
+                    {"name": winner, "before": rating, "after": rating},
+                    {"name": loser, "before": rating, "after": rating},
+                ],
+            }
+
+        # Build independent outcomes for each player against dedicated sparring partners:
+        # - hot:    WWWWW (1.0)
+        # - four:   WWWW (0.9)
+        # - three:  WWW (0.8)
+        # - slip:   WWWWL (0.8)
+        # - climb:  LWW (0.6)
+        # - single: W (0.6)
+        # - split:  LLWW (0.5)
+        # - cold:   WWWWWWLLLLL (11 matches: win_rate=0.545, recent_form_5="LLLLL", form_score=0.0)
+        patterns = {
+            "hot": "WWWWW",
+            "four": "WWWW",
+            "three": "WWW",
+            "slip": "WWWWL",
+            "climb": "LWW",
+            "single": "W",
+            "split": "LLWW",
+            "cold": "WWWWWWLLLLL",
+        }
+        expected_form_scores = {
+            "hot": ("WWWWW", 1.0),
+            "four": ("WWWW", 0.9),
+            "three": ("WWW", 0.8),
+            "slip": ("WWWWL", 0.8),
+            "climb": ("LWW", 0.6),
+            "single": ("W", 0.6),
+            "split": ("LLWW", 0.5),
+            "cold": ("LLLLL", 0.0),
+        }
+
+        records: list[dict] = []
+        idx = 1
+        for player, seq in patterns.items():
+            opponent = f"opp_{player}"
+            for outcome in seq:
+                if outcome == "W":
+                    records.append(make_record(idx, player, opponent))
+                else:
+                    records.append(make_record(idx, opponent, player))
+                idx += 1
+
+        ts_stats = query_player_stats_from_records(records, records, system="trueskill")
+        elo_stats = query_player_stats_from_records(records, records, system="elo")
+
+        for player, (expected_form, expected_score) in expected_form_scores.items():
+            self.assertEqual(ts_stats[player]["recent_form_5"], expected_form)
+            self.assertEqual(ts_stats[player]["form_score"], expected_score)
+            self.assertEqual(elo_stats[player]["recent_form_5"], expected_form)
+            self.assertEqual(elo_stats[player]["form_score"], expected_score)
+
+        # All-period win_rate is preserved and independent of the 5-match form_score.
+        self.assertEqual(ts_stats["cold"]["win_rate"], round(6 / 11, 3))
+        self.assertEqual(ts_stats["cold"]["form_score"], 0.0)
+
+        # 0-match player profile has form_score=None and empty recent_form_5 in both systems.
+        for system in ("trueskill", "elo"):
+            inactive_profile = query_player_profile_from_records(
+                records, records, "inactive_player", system=system
+            )
+            self.assertEqual(inactive_profile["summary"]["recent_form_5"], "")
+            self.assertIsNone(inactive_profile["summary"]["form_score"])
+            active_profile = query_player_profile_from_records(
+                records, records, "climb", system=system
+            )
+            self.assertEqual(active_profile["summary"]["recent_form_5"], "LWW")
+            self.assertEqual(active_profile["summary"]["form_score"], 0.6)
+
+        # ShelveWriteStore and NeonWriteStore produce identical form_score values across systems.
+        with TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with shelve.open(str(tmp_path / "playerdb")) as players:
+                for name in ("alice", "bob", "zoe"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+
+            shelve_store = ShelveWriteStore(tmp_path)
+            shelve_store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+            shelve_store.submit_match(["bob"], ["alice"], 5, 2, source="test")
+            shelve_store.submit_match(["alice"], ["bob"], 5, 1, source="test")
+
+            active_records = [
+                record
+                for _, record in sorted(shelve_store._all_history_records().items())
+                if record.get("status", "active") == "active"
+            ]
+
+            class StubNeonStore(NeonWriteStore):
+                def __init__(self, store_records):
+                    self._records = store_records
+
+                def _history_records(self):
+                    return list(self._records)
+
+            neon_store = StubNeonStore(active_records)
+            for system in ("trueskill", "elo"):
+                shelve_stats = shelve_store.query_player_stats(scope="all", system=system)
+                neon_stats = neon_store.query_player_stats(scope="all", system=system)
+                self.assertEqual(shelve_stats["alice"]["recent_form_5"], "WLW")
+                self.assertEqual(shelve_stats["alice"]["form_score"], 0.6)
+                self.assertEqual(shelve_stats["bob"]["recent_form_5"], "LWL")
+                self.assertEqual(shelve_stats["bob"]["form_score"], 0.4)
+                self.assertEqual(shelve_stats, neon_stats)
+
+                shelve_zoe = shelve_store.query_player_profile("zoe", scope="all", system=system)
+                neon_zoe = neon_store.query_player_profile("zoe", scope="all", system=system)
+                self.assertIsNone(shelve_zoe["summary"]["form_score"])
+                self.assertEqual(shelve_zoe, neon_zoe)
+
+
 if __name__ == "__main__":
     unittest.main()

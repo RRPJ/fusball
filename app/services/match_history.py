@@ -396,6 +396,7 @@ def query_player_profile_from_records(
             "wins": player_stats["wins"] if player_stats else 0,
             "win_rate": player_stats["win_rate"] if player_stats else 0.0,
             "streak": player_stats["streak"] if player_stats else 0,
+            "form_score": player_stats["form_score"] if player_stats else None,
             "recent_form_5": player_stats["recent_form_5"] if player_stats else "",
             "last_match": player_stats["last_match"] if player_stats else None,
         },
@@ -404,6 +405,16 @@ def query_player_profile_from_records(
         "toughest_opponent": toughest_opponent,
         "recent_matches": latest_matches,
     }
+
+
+def calculate_form_score(recent_form_5: str) -> float | None:
+    """Return the 5-slot neutral-fill Form score in [0.0, 1.0], or None for 0 matches."""
+    window = recent_form_5[-5:]
+    played = len(window)
+    if played == 0:
+        return None
+    wins = sum(1 for ch in window if ch == "W")
+    return round((wins + 0.5 * (5 - played)) / 5, 3)
 
 
 def _aggregate_player_stats(
@@ -454,6 +465,7 @@ def _aggregate_player_stats(
             "win_rate": round(wins / games, 3) if games else 0.0,
             "streak": streak,
             "improved": improved,
+            "form_score": calculate_form_score(recent_form_5),
             "recent_form_5": recent_form_5,
             "last_match": last_match,
         }

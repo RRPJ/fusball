@@ -176,3 +176,240 @@ class PublicLeaderboardTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
+
+    def test_browser_form_sorting_tiebreakers_display_and_legacy_snapshot(self) -> None:
+        import json
+
+        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
+        browser = shutil.which("chromium") or shutil.which("google-chrome")
+        if edge.is_file():
+            browser = str(edge)
+        if not browser:
+            self.skipTest("Chromium or Microsoft Edge is required for the browser regression")
+
+        ordered_players = [
+            "no_stats_pos1",
+            "cold",
+            "lww_early",
+            "wwwll",
+            "wlwwl",
+            "wwl",
+            "wlw",
+            "lww_late",
+            "single_w",
+            "wllww",
+            "wwwl",
+            "empty_form_pos12",
+            "ww",
+            "lwww",
+            "wwwwl",
+            "www",
+            "wwww",
+            "hot",
+            "wwll",
+            "wl",
+            "lw",
+            "llww",
+        ]
+        items = [
+            {
+                "position": idx + 1,
+                "name": pid,
+                "player_id": pid,
+                "level": 30 - idx,
+                "offense_level": 30 - idx,
+                "defense_level": 30 - idx,
+            }
+            for idx, pid in enumerate(ordered_players)
+        ]
+
+        def stat(win_rate: float, streak: int, form_score: float | None, form: str) -> dict:
+            return {
+                "win_rate": win_rate,
+                "streak": streak,
+                "improved": 0,
+                "form_score": form_score,
+                "recent_form_5": form,
+            }
+
+        stats = {
+            "cold": stat(0.900, 0, 0.0, "LLLLL"),
+            "hot": stat(0.500, 5, 1.0, "WWWWW"),
+            "wwww": stat(0.500, 4, 0.9, "WWWW"),
+            "www": stat(0.500, 3, 0.8, "WWW"),
+            "wwwwl": stat(0.950, 0, 0.8, "WWWWL"),
+            "lwww": stat(0.750, 3, 0.7, "LWWW"),
+            "ww": stat(1.000, 2, 0.7, "WW"),
+            "wwwl": stat(0.750, 0, 0.7, "WWWL"),
+            "lww_early": stat(0.667, 2, 0.6, "LWW"),
+            "lww_late": stat(0.667, 2, 0.6, "LWW"),
+            "wllww": stat(0.600, 2, 0.6, "WLLWW"),
+            "single_w": stat(1.000, 1, 0.6, "W"),
+            "wlw": stat(0.667, 1, 0.6, "WLW"),
+            "wwl": stat(0.667, 0, 0.6, "WWL"),
+            "wlwwl": stat(0.600, 0, 0.6, "WLWWL"),
+            "wwwll": stat(0.600, 0, 0.6, "WWWLL"),
+            "llww": stat(0.500, 2, 0.5, "LLWW"),
+            "lw": stat(0.500, 1, 0.5, "LW"),
+            "wl": stat(0.500, 0, 0.5, "WL"),
+            "wwll": stat(0.500, 0, 0.5, "WWLL"),
+            "empty_form_pos12": stat(0.0, 0, None, ""),
+        }
+        legacy_snapshot = {
+            "bySystem": {
+                "trueskill": {
+                    "metric": "form",
+                    "scope": "all",
+                    "system": "trueskill",
+                    "savedAt": "legacy",
+                    "items": [
+                        {
+                            "position": idx + 1,
+                            "name": pid,
+                            "player_id": pid,
+                            "level": 25 - idx,
+                            "offense_level": 25 - idx,
+                            "defense_level": 25 - idx,
+                        }
+                        for idx, pid in enumerate(["none", "cold", "wwl", "wlw", "lww", "hot"])
+                    ],
+                    "stats": {
+                        "cold": {
+                            "win_rate": 0.95,
+                            "streak": 0,
+                            "improved": 0,
+                            "recent_form_5": "LLLLL",
+                        },
+                        "wwl": {
+                            "win_rate": 0.667,
+                            "streak": 0,
+                            "improved": 0,
+                            "recent_form_5": "WWL",
+                        },
+                        "wlw": {
+                            "win_rate": 0.667,
+                            "streak": 1,
+                            "improved": 0,
+                            "recent_form_5": "WLW",
+                        },
+                        "lww": {
+                            "win_rate": 0.667,
+                            "streak": 2,
+                            "improved": 0,
+                            "recent_form_5": "LWW",
+                        },
+                        "hot": {
+                            "win_rate": 0.50,
+                            "streak": 5,
+                            "improved": 0,
+                            "recent_form_5": "WWWWW",
+                        },
+                    },
+                }
+            }
+        }
+        public_js_uri = (ROOT / "app" / "static" / "js" / "public.js").as_uri()
+        harness = f"""<!doctype html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+  <button data-metric="total"></button><button data-metric="offense"></button>
+  <button data-metric="defense"></button><button data-metric="form"></button>
+  <button data-metric="streak"></button><button data-metric="improved"></button>
+  <button data-scope="all"></button><button data-scope="this_quarter"></button>
+  <button data-scope="this_month"></button><button data-scope="this_week"></button>
+  <button data-system="trueskill"></button><button data-system="elo"></button>
+  <div id="metricHeader"></div><div id="hint"></div><div id="status"></div>
+  <table><tbody id="leaderboardBody"></tbody></table>
+  <script>
+    const items = {json.dumps(items)};
+    const stats = {json.dumps(stats)};
+    const legacySnapshot = {json.dumps(legacy_snapshot)};
+    localStorage.removeItem('fusball_public_leaderboard_snapshot_v2');
+    window.fetch = async url => {{
+      if (url.startsWith('/api/public/leaderboard')) {{
+        return {{ok: true, json: async () => ({{items}})}};
+      }}
+      if (url.startsWith('/api/public/stats')) return {{ok: true, json: async () => stats}};
+      throw new Error('unexpected url: ' + url);
+    }};
+  </script>
+  <script src="{public_js_uri}"></script>
+  <script>
+    const wait = () => new Promise(resolve => setTimeout(resolve, 50));
+    (async () => {{
+      try {{
+        await wait();
+        document.querySelector('[data-metric="form"]').click();
+        await wait();
+        const rows = [...document.querySelectorAll('#leaderboardBody tr')];
+        const actualIds = rows.map(r => r.querySelector('button').dataset.player);
+        const expectedIds = [
+          'hot', 'wwww', 'www', 'wwwwl', 'lwww', 'ww', 'wwwl',
+          'lww_early', 'lww_late', 'wllww', 'single_w', 'wlw', 'wwl',
+          'wlwwl', 'wwwll', 'llww', 'lw', 'wl', 'wwll', 'cold',
+          'no_stats_pos1', 'empty_form_pos12'
+        ];
+        if (actualIds.join(',') !== expectedIds.join(',')) {{
+          throw new Error('live form order mismatch: ' + actualIds.join(','));
+        }}
+        const cells = rows.map(r => r.lastElementChild.textContent.trim());
+        const expectedCells = [
+          'WWWWW', 'WWWW', 'WWW', 'WWWWL', 'LWWW', 'WW', 'WWWL',
+          'LWW', 'LWW', 'WLLWW', 'W', 'WLW', 'WWL', 'WLWWL', 'WWWLL',
+          'LLWW', 'LW', 'WL', 'WWLL', 'LLLLL', '—', '—'
+        ];
+        if (cells.join('|') !== expectedCells.join('|')) {{
+          throw new Error('form display mismatch: ' + cells.join('|'));
+        }}
+
+        // Older cached snapshot without form_score degrades gracefully offline.
+        localStorage.setItem(
+          'fusball_public_leaderboard_snapshot_v2',
+          JSON.stringify(legacySnapshot)
+        );
+        window.dispatchEvent(new Event('offline'));
+        await wait();
+        const staleRows = [...document.querySelectorAll('#leaderboardBody tr')];
+        const staleIds = staleRows.map(r => r.querySelector('button').dataset.player);
+        const staleCells = staleRows.map(r => r.lastElementChild.textContent.trim());
+        if (staleIds.join(',') !== 'hot,lww,wlw,wwl,cold,none') {{
+          throw new Error('legacy snapshot order mismatch: ' + staleIds.join(','));
+        }}
+        if (staleCells.join('|') !== 'WWWWW|LWW|WLW|WWL|LLLLL|—') {{
+          throw new Error('legacy snapshot cells mismatch: ' + staleCells.join('|'));
+        }}
+        document.body.dataset.testResult = 'pass';
+      }} catch (error) {{
+        document.body.dataset.testResult = 'fail: ' + error.message;
+      }}
+    }})();
+  </script>
+</body>
+</html>
+"""
+        with TemporaryDirectory(prefix=".public-form-test-", dir=ROOT) as directory:
+            html_path = Path(directory) / "form_test.html"
+            html_path.write_text(harness, encoding="utf-8")
+            env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
+            result = subprocess.run(
+                [
+                    browser,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-extensions",
+                    f"--user-data-dir={directory}",
+                    "--virtual-time-budget=5000",
+                    "--dump-dom",
+                    html_path.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                env=env,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('data-test-result="pass"', result.stdout, result.stdout)

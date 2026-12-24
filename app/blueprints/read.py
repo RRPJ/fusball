@@ -24,7 +24,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         result = pick(profile, ("player",))
         result["summary"] = pick(
             profile.get("summary", {}),
-            ("games", "wins", "win_rate", "streak", "recent_form_5", "last_match"),
+            ("games", "wins", "win_rate", "streak", "form_score", "recent_form_5", "last_match"),
         )
         result["trend"] = pick(profile.get("trend", {}), ("offense", "defense"))
         for key in ("best_partner", "toughest_opponent"):
@@ -186,7 +186,9 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
             )
             if public_request():
                 stats = {
-                    name: pick(item, ("win_rate", "streak", "improved", "recent_form_5"))
+                    name: pick(
+                        item, ("win_rate", "streak", "improved", "form_score", "recent_form_5")
+                    )
                     for name, item in stats.items()
                 }
             return jsonify(stats)

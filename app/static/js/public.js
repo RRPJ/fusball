@@ -66,11 +66,38 @@
     document.getElementById('metricHeader').textContent = labels[metric];
     document.getElementById('hint').textContent = metric === 'improved' ? 'Improved: delta on all-time leaderboard baseline.' : '';
   }
+  function formKey(data) {
+    const raw = data && typeof data.recent_form_5 === 'string'
+      ? data.recent_form_5.toUpperCase().replace(/[^WL]/g, '').slice(-5)
+      : '';
+    let score = null;
+    if (data && typeof data.form_score === 'number' && Number.isFinite(data.form_score)) {
+      score = data.form_score;
+    } else if (data && data.form_score !== null && raw.length > 0) {
+      const wins = [...raw].filter(ch => ch === 'W').length;
+      score = Math.round(((wins + 0.5 * (5 - raw.length)) / 5) * 1000) / 1000;
+    }
+    return {active: score !== null, score: score ?? -1, padded: raw.padStart(5, '\u00b7'), played: raw.length};
+  }
+  function compareForm(a, b, stats) {
+    const fa = formKey(stats[a.player_id]);
+    const fb = formKey(stats[b.player_id]);
+    if (fa.active !== fb.active) return fb.active ? 1 : -1;
+    if (fa.active) {
+      if (fb.score !== fa.score) return fb.score - fa.score;
+      const rank = ch => ch === 'W' ? 2 : ch === 'L' ? 0 : 1;
+      for (let i = 4; i >= 0; i--) {
+        const diff = rank(fb.padded[i]) - rank(fa.padded[i]);
+        if (diff !== 0) return diff;
+      }
+      if (fb.played !== fa.played) return fb.played - fa.played;
+    }
+    return Number(a.position || 999) - Number(b.position || 999);
+  }
   function sortValue(row, stats) {
     const data = stats[row.player_id] || {};
     if (metric === 'offense') return Number(row.offense_level || 0);
     if (metric === 'defense') return Number(row.defense_level || 0);
-    if (metric === 'form') return Number(data.win_rate || 0);
     if (metric === 'streak') return Number(data.streak || 0);
     if (metric === 'improved') return Number(data.improved || 0);
     return Number(row.level || 0);
@@ -78,7 +105,7 @@
   function metricValue(row, stats, activeSystem = system) {
     const data = stats[row.player_id];
     if (statsRequired(metric) && !data) return '—';
-    if (metric === 'form') return esc(data.recent_form_5);
+    if (metric === 'form') return data.recent_form_5 ? esc(data.recent_form_5) : '—';
     if (metric === 'streak') return esc(data.streak);
     if (metric === 'improved') {
       const value = activeSystem === 'elo' ? Math.round(Number(data.improved || 0)) : data.improved;
@@ -94,7 +121,11 @@
       return;
     }
     const activeSystem = snapshot.system || system;
-    const rows = [...snapshot.items].sort((a, b) => sortValue(b, snapshot.stats) - sortValue(a, snapshot.stats) || Number(a.position || 999) - Number(b.position || 999));
+    const rows = [...snapshot.items].sort((a, b) =>
+      metric === 'form'
+        ? compareForm(a, b, snapshot.stats)
+        : sortValue(b, snapshot.stats) - sortValue(a, snapshot.stats) || Number(a.position || 999) - Number(b.position || 999)
+    );
     body.innerHTML = rows.length ? rows.map((row, i) =>
       `<tr><td>${i + 1}</td><td><button class="btn small profile-link" type="button" ${stale ? 'disabled' : ''} data-player="${esc(row.player_id)}">${esc(row.name)}</button><div class="sub">Off&nbsp;${esc(formatRating(row.offense_level, activeSystem))} · Def&nbsp;${esc(formatRating(row.defense_level, activeSystem))}</div></td><td>${metricValue(row, snapshot.stats, activeSystem)}</td></tr>`
     ).join('') : '<tr><td colspan="3">No players found.</td></tr>';
