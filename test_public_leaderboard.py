@@ -65,7 +65,7 @@ class PublicLeaderboardTests(unittest.TestCase):
         </script>
         """
         page = page.replace("</head>", setup + "</head>")
-        with TemporaryDirectory(prefix=".public-layout-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-public-") as directory:
             html = Path(directory) / "page.html"
             html.write_text(page, encoding="utf-8")
             env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
@@ -87,7 +87,7 @@ class PublicLeaderboardTests(unittest.TestCase):
                             "--disable-gpu",
                             "--no-sandbox",
                             "--disable-extensions",
-                            f"--user-data-dir={directory}\\browser-{width}",
+                            f"--user-data-dir={Path(directory) / f'browser-{width}'}",
                             "--window-size=1400,1000",
                             "--virtual-time-budget=5000",
                             "--dump-dom",
@@ -153,7 +153,7 @@ class PublicLeaderboardTests(unittest.TestCase):
         if not browser:
             self.skipTest("Chromium or Microsoft Edge is required for the browser regression")
 
-        with TemporaryDirectory(prefix=".public-ui-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-public-") as directory:
             env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
             result = subprocess.run(
                 [
@@ -388,7 +388,7 @@ class PublicLeaderboardTests(unittest.TestCase):
 </body>
 </html>
 """
-        with TemporaryDirectory(prefix=".public-form-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-public-") as directory:
             html_path = Path(directory) / "form_test.html"
             html_path.write_text(harness, encoding="utf-8")
             env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
