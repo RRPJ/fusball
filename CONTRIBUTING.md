@@ -17,7 +17,7 @@
 ## Coding Standards
 
 - Follow [CODING_STANDARDS.md](CODING_STANDARDS.md) for review-stage judgement calls (async UI state coherence, browser JS helper boundaries, shared replay/**Rating system** helpers, doc-sync triggers, domain vocabulary, and comment restraint).
-- Use [docs/development.md](docs/development.md#regression-and-style-checks) as the single source of truth for setup, lint, format, and pre-commit commands.
+- Use [docs/development.md](docs/development.md) as the single source of truth for setup, lint, format, and pre-commit commands.
 
 ## Data Safety Requirements
 
