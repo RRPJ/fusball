@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +10,8 @@ from unittest.mock import patch
 
 import trueskill
 from werkzeug.security import generate_password_hash
+
+from tests.browser_helper import require_browser, run_headless_dom_dump
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
@@ -756,19 +755,10 @@ class PublicStatsHttpAndParityTests(unittest.TestCase):
 
 
 class StatsBrowserRegressionTests(unittest.TestCase):
-    @staticmethod
-    def _find_browser() -> str | None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        if edge.is_file():
-            return str(edge)
-        return shutil.which("chromium") or shutil.which("google-chrome")
-
     def test_stats_page_renders_svgs_filters_h2h_and_error_retry_at_mobile_and_desktop(
         self,
     ) -> None:
-        browser = self._find_browser()
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required for browser regression")
+        browser = require_browser(self)
 
         records = _make_history(
             [
@@ -917,10 +907,9 @@ class StatsBrowserRegressionTests(unittest.TestCase):
         """
         page = page.replace("</head>", setup + "</head>")
 
-        with TemporaryDirectory(prefix=".stats-layout-test-", dir=ROOT) as directory:
+        with TemporaryDirectory(prefix="fusball-stats-") as directory:
             html = Path(directory) / "stats.html"
             html.write_text(page, encoding="utf-8")
-            env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
             query = (
                 "?system=elo&scope=all&mode=doubles" "&players=alice,alice,bob&h2h1=alice&h2h2=bob"
             )
@@ -936,27 +925,12 @@ class StatsBrowserRegressionTests(unittest.TestCase):
                         "</body>",
                         encoding="utf-8",
                     )
-                    result = subprocess.run(
-                        [
-                            browser,
-                            "--headless",
-                            "--disable-gpu",
-                            "--no-sandbox",
-                            "--disable-extensions",
-                            f"--user-data-dir={directory}\\browser-{width}",
-                            "--window-size=1400,1000",
-                            "--virtual-time-budget=6000",
-                            "--dump-dom",
-                            wrapper.as_uri(),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        timeout=60,
-                        env=env,
+                    result = run_headless_dom_dump(
+                        wrapper.as_uri(),
+                        browser=browser,
+                        window_size="1400,1000",
+                        virtual_time_budget_ms=6000,
                     )
-                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
 
     def test_public_js_profile_deep_links_to_stats(self) -> None:

@@ -54,7 +54,7 @@ def _discover_test_files(repo_root: Path) -> list[Path]:
 
 
 def _lint_targets(test_files: Sequence[Path]) -> list[str]:
-    return ["app", "api", *[p.name for p in test_files], "scripts"]
+    return ["app", "api", *[p.name for p in test_files], "tests", "scripts"]
 
 
 def _announce_step(name: str, stream: TextIO) -> None:

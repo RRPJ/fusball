@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import os
 import re
-import shutil
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import trueskill
+
+from tests.browser_helper import require_browser, run_headless_dom_dump
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "app"))
@@ -32,12 +31,7 @@ class PublicLeaderboardTests(unittest.TestCase):
         self.assertIn('data-system="elo"', page)
 
     def test_rendered_page_at_phone_and_desktop_widths(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = shutil.which("chromium") or shutil.which("google-chrome")
-        if edge.is_file():
-            browser = str(edge)
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required for the browser regression")
+        browser = require_browser(self)
 
         page = create_app(operator_token="test-token").test_client().get("/").get_data(as_text=True)
         for asset in ("css/public.css", "js/public.js"):
@@ -68,7 +62,6 @@ class PublicLeaderboardTests(unittest.TestCase):
         with TemporaryDirectory(prefix="fusball-public-") as directory:
             html = Path(directory) / "page.html"
             html.write_text(page, encoding="utf-8")
-            env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
             for width in (390, 1280):
                 with self.subTest(width=width):
                     wrapper = Path(directory) / f"wrapper-{width}.html"
@@ -80,27 +73,12 @@ class PublicLeaderboardTests(unittest.TestCase):
                         "</body>",
                         encoding="utf-8",
                     )
-                    result = subprocess.run(
-                        [
-                            browser,
-                            "--headless",
-                            "--disable-gpu",
-                            "--no-sandbox",
-                            "--disable-extensions",
-                            f"--user-data-dir={Path(directory) / f'browser-{width}'}",
-                            "--window-size=1400,1000",
-                            "--virtual-time-budget=5000",
-                            "--dump-dom",
-                            wrapper.as_uri(),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        timeout=60,
-                        env=env,
+                    result = run_headless_dom_dump(
+                        wrapper.as_uri(),
+                        browser=browser,
+                        window_size="1400,1000",
+                        virtual_time_budget_ms=5000,
                     )
-                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
 
     def test_colliding_display_names_keep_separate_identifiers(self) -> None:
@@ -146,46 +124,18 @@ class PublicLeaderboardTests(unittest.TestCase):
             self.assertEqual(profile["summary"]["streak"], stats[identifier]["streak"])
 
     def test_browser_uses_identifiers_for_stats_and_profiles(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = shutil.which("chromium") or shutil.which("google-chrome")
-        if edge.is_file():
-            browser = str(edge)
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required for the browser regression")
-
-        with TemporaryDirectory(prefix="fusball-public-") as directory:
-            env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
-            result = subprocess.run(
-                [
-                    browser,
-                    "--headless",
-                    "--disable-gpu",
-                    "--no-sandbox",
-                    "--disable-extensions",
-                    f"--user-data-dir={directory}",
-                    "--virtual-time-budget=5000",
-                    "--dump-dom",
-                    (ROOT / "tests" / "public_leaderboard.html").as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                env=env,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        browser = require_browser(self)
+        result = run_headless_dom_dump(
+            (ROOT / "tests" / "public_leaderboard.html").as_uri(),
+            browser=browser,
+            virtual_time_budget_ms=5000,
+        )
         self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
 
     def test_browser_form_sorting_tiebreakers_display_and_legacy_snapshot(self) -> None:
         import json
 
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = shutil.which("chromium") or shutil.which("google-chrome")
-        if edge.is_file():
-            browser = str(edge)
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required for the browser regression")
+        browser = require_browser(self)
 
         ordered_players = [
             "no_stats_pos1",
@@ -391,25 +341,9 @@ class PublicLeaderboardTests(unittest.TestCase):
         with TemporaryDirectory(prefix="fusball-public-") as directory:
             html_path = Path(directory) / "form_test.html"
             html_path.write_text(harness, encoding="utf-8")
-            env = {**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory}
-            result = subprocess.run(
-                [
-                    browser,
-                    "--headless",
-                    "--disable-gpu",
-                    "--no-sandbox",
-                    "--disable-extensions",
-                    f"--user-data-dir={directory}",
-                    "--virtual-time-budget=5000",
-                    "--dump-dom",
-                    html_path.as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=60,
-                env=env,
+            result = run_headless_dom_dump(
+                html_path.as_uri(),
+                browser=browser,
+                virtual_time_budget_ms=5000,
             )
-        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('data-test-result="pass"', result.stdout, result.stdout)

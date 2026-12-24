@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import os
 import re
-import shutil
-import subprocess
 import sys
 import threading
 import unittest
@@ -14,6 +11,8 @@ from unittest.mock import patch
 import trueskill
 from flask import request
 from werkzeug.serving import make_server
+
+from tests.browser_helper import require_browser, run_headless_dom_dump
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "app"))
@@ -27,14 +26,7 @@ class PhoneBrowserTests(unittest.TestCase):
     def test_colliding_display_names_keep_separate_phone_profiles_and_stats(self) -> None:
         import shelve
 
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         class Store(ShelveWriteStore):
             def leaderboard_ratings(self, scope):
@@ -75,26 +67,11 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'browser'}",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    virtual_time_budget_ms=15000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
             finally:
@@ -105,14 +82,7 @@ class PhoneBrowserTests(unittest.TestCase):
     def test_managed_corrections_in_browser(self) -> None:
         import shelve
 
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         class StubAuthenticator:
             def authenticate(self, request):
@@ -166,32 +136,12 @@ class PhoneBrowserTests(unittest.TestCase):
                     ("admin", "1200,900"),
                 ):
                     with self.subTest(role=role):
-                        result = subprocess.run(
-                            [
-                                browser,
-                                "--headless",
-                                "--disable-gpu",
-                                "--no-sandbox",
-                                "--disable-extensions",
-                                f"--user-data-dir={db_dir / ('profile-' + role)}",
-                                f"--window-size={viewport}",
-                                "--virtual-time-budget=15000",
-                                "--dump-dom",
-                                f"http://127.0.0.1:{server.server_port}/phone?role={role}",
-                            ],
-                            capture_output=True,
-                            text=True,
-                            encoding="utf-8",
-                            errors="replace",
-                            timeout=60,
-                            env={
-                                **os.environ,
-                                "TEMP": directory,
-                                "TMP": directory,
-                                "TMPDIR": directory,
-                            },
+                        result = run_headless_dom_dump(
+                            f"http://127.0.0.1:{server.server_port}/phone?role={role}",
+                            browser=browser,
+                            window_size=viewport,
+                            virtual_time_budget_ms=15000,
                         )
-                        self.assertEqual(result.returncode, 0, result.stderr)
                         marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                         self.assertEqual(marker.group(1) if marker else "no result", "pass")
             finally:
@@ -221,14 +171,7 @@ class PhoneBrowserTests(unittest.TestCase):
         self.assertNotEqual(re.search(pattern, before).group(1), re.search(pattern, after).group(1))
 
     def test_match_entry_in_browser(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         with TemporaryDirectory(prefix="fusball-phone-") as directory:
             app = create_app(db_dir=Path(directory), operator_token="test-token")
@@ -264,34 +207,12 @@ class PhoneBrowserTests(unittest.TestCase):
             try:
                 for mode, viewport in (("singles", "390,844"), ("doubles", "1200,900")):
                     with self.subTest(mode=mode):
-                        profile = Path(directory) / f"profile-{mode}"
-                        env = {
-                            **os.environ,
-                            "TEMP": directory,
-                            "TMP": directory,
-                            "TMPDIR": directory,
-                        }
-                        result = subprocess.run(
-                            [
-                                browser,
-                                "--headless",
-                                "--disable-gpu",
-                                "--no-sandbox",
-                                "--disable-extensions",
-                                f"--user-data-dir={profile}",
-                                f"--window-size={viewport}",
-                                "--virtual-time-budget=15000",
-                                "--dump-dom",
-                                f"http://127.0.0.1:{server.server_port}/phone?test={mode}",
-                            ],
-                            capture_output=True,
-                            text=True,
-                            encoding="utf-8",
-                            errors="replace",
-                            timeout=60,
-                            env=env,
+                        result = run_headless_dom_dump(
+                            f"http://127.0.0.1:{server.server_port}/phone?test={mode}",
+                            browser=browser,
+                            window_size=viewport,
+                            virtual_time_budget_ms=15000,
                         )
-                        self.assertEqual(result.returncode, 0, result.stderr)
                         marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                         self.assertEqual(marker.group(1) if marker else "no result", "pass")
             finally:
@@ -300,14 +221,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 server.server_close()
 
     def test_admin_player_deletion_in_browser(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         class StubAuthenticator:
             def authenticate(self, request):
@@ -353,32 +267,12 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'profile-admin'}",
-                        "--window-size=1200,900",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={
-                        **os.environ,
-                        "TEMP": directory,
-                        "TMP": directory,
-                        "TMPDIR": directory,
-                    },
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    window_size="1200,900",
+                    virtual_time_budget_ms=15000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass")
             finally:
@@ -387,14 +281,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 server.server_close()
 
     def test_hybrid_sign_in_preserves_form_and_syncs_session_transitions_in_browser(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         class StubAuthenticator:
             def authenticate(self, request):
@@ -485,32 +372,12 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'profile-hybrid'}",
-                        "--window-size=1200,900",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={
-                        **os.environ,
-                        "TEMP": directory,
-                        "TMP": directory,
-                        "TMPDIR": directory,
-                    },
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    window_size="1200,900",
+                    virtual_time_budget_ms=15000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass")
             finally:
@@ -521,14 +388,7 @@ class PhoneBrowserTests(unittest.TestCase):
     def test_health_readiness_reasons_in_browser(self) -> None:
         import shelve
 
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         health_state: dict[str, object] = {"payload": {"ok": True}}
 
@@ -569,26 +429,11 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'browser'}",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    virtual_time_budget_ms=15000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
             finally:
@@ -597,14 +442,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 server.server_close()
 
     def test_cold_load_health_schema_incompatible_keeps_status_text(self) -> None:
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         class UnreadyStore(ShelveWriteStore):
             def readiness(self):
@@ -662,26 +500,11 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'browser'}",
-                        "--virtual-time-budget=8000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    virtual_time_budget_ms=8000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
             finally:
@@ -692,14 +515,7 @@ class PhoneBrowserTests(unittest.TestCase):
     def test_phone_leaderboard_form_sorting_display_and_legacy_stats(self) -> None:
         import shelve
 
-        edge = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
-        browser = (
-            str(edge)
-            if edge.is_file()
-            else shutil.which("chromium") or shutil.which("google-chrome")
-        )
-        if not browser:
-            self.skipTest("Chromium or Microsoft Edge is required")
+        browser = require_browser(self)
 
         ordered_players = [
             "nostats1",
@@ -877,26 +693,11 @@ class PhoneBrowserTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                result = subprocess.run(
-                    [
-                        browser,
-                        "--headless",
-                        "--disable-gpu",
-                        "--no-sandbox",
-                        "--disable-extensions",
-                        f"--user-data-dir={db_dir / 'browser'}",
-                        "--virtual-time-budget=15000",
-                        "--dump-dom",
-                        f"http://127.0.0.1:{server.server_port}/phone",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=60,
-                    env={**os.environ, "TEMP": directory, "TMP": directory, "TMPDIR": directory},
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    virtual_time_budget_ms=15000,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
                 marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
                 self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
             finally:
