@@ -30,6 +30,18 @@ jobs:
       - name: Lint and format check
         run: python scripts/check.py lint
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install JS lint dependencies
+        run: npm ci
+
+      - name: Lint JavaScript
+        run: npm run lint:js
+
   regression:
     runs-on: ubuntu-latest
     strategy:

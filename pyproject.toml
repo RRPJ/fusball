@@ -23,3 +23,15 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
 ignore = ["F403", "F405"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "app"
+explicit_package_bases = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["trueskill.*"]
+ignore_missing_imports = true

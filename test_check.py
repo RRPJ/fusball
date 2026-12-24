@@ -63,10 +63,10 @@ class CheckRunnerTests(unittest.TestCase):
         )
 
         self.assertEqual(exit_code, 0)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertTrue(all(cwd == repo_root for _, cwd in calls))
 
-        smoke_cmd, unittest_cmd, ruff_cmd, black_cmd = [cmd for cmd, _ in calls]
+        smoke_cmd, unittest_cmd, ruff_cmd, black_cmd, mypy_cmd = [cmd for cmd, _ in calls]
         self.assertEqual(
             smoke_cmd,
             [FAKE_PYTHON, str(repo_root / "scripts" / "smoke_check.py")],
@@ -103,12 +103,23 @@ class CheckRunnerTests(unittest.TestCase):
                 "scripts",
             ],
         )
+        self.assertEqual(
+            mypy_cmd,
+            [
+                FAKE_PYTHON,
+                "-m",
+                "mypy",
+                "app/services",
+                "app/blueprints",
+            ],
+        )
 
         self.assertIn("PASS", summary)
         self.assertIn("smoke", summary)
         self.assertIn("unittest", summary)
         self.assertIn("ruff", summary)
         self.assertIn("black", summary)
+        self.assertIn("mypy", summary)
 
     def test_regression_mode_runs_only_smoke_and_unittest_without_dev_tools(self) -> None:
         checked_tools: list[str] = []
@@ -128,8 +139,9 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn("unittest", summary)
         self.assertNotIn("ruff", summary)
         self.assertNotIn("black", summary)
+        self.assertNotIn("mypy", summary)
 
-    def test_lint_mode_runs_only_ruff_and_black_over_repo_targets(self) -> None:
+    def test_lint_mode_runs_ruff_black_and_mypy_over_repo_targets(self) -> None:
         exit_code, calls, summary, _ = _invoke_with_fake_repo(["lint"], ["test_alpha.py"])
 
         self.assertEqual(exit_code, 0)
@@ -158,12 +170,20 @@ class CheckRunnerTests(unittest.TestCase):
                     "tests",
                     "scripts",
                 ],
+                [
+                    FAKE_PYTHON,
+                    "-m",
+                    "mypy",
+                    "app/services",
+                    "app/blueprints",
+                ],
             ],
         )
         self.assertNotIn("smoke", summary)
         self.assertNotIn("unittest", summary)
         self.assertIn("ruff", summary)
         self.assertIn("black", summary)
+        self.assertIn("mypy", summary)
 
     def test_discovers_newly_added_top_level_tests_and_ignores_nested_directories(self) -> None:
         def populate(root: Path) -> None:
@@ -177,7 +197,7 @@ class CheckRunnerTests(unittest.TestCase):
         exit_code, calls, _, _ = _invoke_with_fake_repo([], ["test_alpha.py"], setup_repo=populate)
 
         self.assertEqual(exit_code, 0)
-        _, unittest_cmd, ruff_cmd, black_cmd = [cmd for cmd, _ in calls]
+        _, unittest_cmd, ruff_cmd, black_cmd, mypy_cmd = [cmd for cmd, _ in calls]
         self.assertEqual(unittest_cmd[-2:], ["test_added", "test_alpha"])
         self.assertNotIn("test_ignored", unittest_cmd)
         self.assertNotIn("test_sandbox", unittest_cmd)
@@ -212,6 +232,16 @@ class CheckRunnerTests(unittest.TestCase):
                 "scripts",
             ],
         )
+        self.assertEqual(
+            mypy_cmd,
+            [
+                FAKE_PYTHON,
+                "-m",
+                "mypy",
+                "app/services",
+                "app/blueprints",
+            ],
+        )
 
     def test_fails_when_zero_top_level_test_modules_are_discovered(self) -> None:
         exit_code, calls, summary, _ = _invoke_with_fake_repo(["regression"], [])
@@ -230,11 +260,12 @@ class CheckRunnerTests(unittest.TestCase):
         )
 
         self.assertNotEqual(exit_code, 0)
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 5)
         self.assertIn("[FAIL] smoke", summary)
         self.assertIn("[PASS] unittest", summary)
         self.assertIn("[FAIL] ruff", summary)
         self.assertIn("[PASS] black", summary)
+        self.assertIn("[PASS] mypy", summary)
 
     def test_lint_mode_reports_actionable_error_when_tool_is_missing(self) -> None:
         exit_code, calls, summary, _ = _invoke_with_fake_repo(
@@ -247,8 +278,25 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("black", calls[0][0])
         self.assertIn("[FAIL] ruff", summary)
-        self.assertIn("requirements-dev.txt", summary)
         self.assertIn("[PASS] black", summary)
+        self.assertIn("[FAIL] mypy", summary)
+        self.assertIn("requirements-dev.txt", summary)
+
+    def test_lint_mode_reports_actionable_error_when_only_mypy_is_missing(self) -> None:
+        exit_code, calls, summary, _ = _invoke_with_fake_repo(
+            ["lint"],
+            ["test_alpha.py"],
+            tool_checker=lambda name: name != "mypy",
+        )
+
+        self.assertNotEqual(exit_code, 0)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("ruff", calls[0][0])
+        self.assertIn("black", calls[1][0])
+        self.assertIn("[PASS] ruff", summary)
+        self.assertIn("[PASS] black", summary)
+        self.assertIn("[FAIL] mypy", summary)
+        self.assertIn("requirements-dev.txt", summary)
 
     def test_cli_help_runs_from_outside_repo_root(self) -> None:
         with TemporaryDirectory() as other_cwd:

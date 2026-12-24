@@ -33,19 +33,19 @@ def load_leaderboard(
             key=lambda kv: (-elo_total(kv[1]), kv[0]),
         )
         labels = rank_labels_for_levels(
-            [(name, round(elo_total(rating))) for name, rating in ranked_elo]
+            [(name, round(elo_total(elo_rating))) for name, elo_rating in ranked_elo]
         )
         rows: list[dict[str, object]] = []
-        for index, (name, rating) in enumerate(ranked_elo[:limit], start=1):
+        for index, (name, elo_rating) in enumerate(ranked_elo[:limit], start=1):
             rows.append(
                 {
                     "position": index,
                     "name": capwords(name),
                     **({"player_id": name} if include_player_id else {}),
                     "rank": labels[name],
-                    "level": int(round(elo_total(rating))),
-                    "offense_level": int(round(rating[0])),
-                    "defense_level": int(round(rating[1])),
+                    "level": int(round(elo_total(elo_rating))),
+                    "offense_level": int(round(elo_rating[0])),
+                    "defense_level": int(round(elo_rating[1])),
                 }
             )
         return rows

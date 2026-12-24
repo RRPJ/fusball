@@ -1,3 +1,4 @@
+/* global refreshLeaderboard, setOfflineMode, startHealthMonitor */
 window.addEventListener('load', async () => {
   const waitFor = async (predicate, message) => {
     for (let i = 0; i < 200; i++) {

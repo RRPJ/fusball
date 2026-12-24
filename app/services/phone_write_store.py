@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import shelve
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from string import capwords
-from typing import Mapping, Sequence
+from typing import Literal, Mapping, Sequence, cast
 from uuid import uuid4
 
 import trueskill
@@ -22,9 +23,11 @@ from services.domain_models import (
     EloRating,
     MatchLifecycleResult,
     MatchMode,
+    MatchPlayerPayload,
     MatchRecord,
     MatchWriteResult,
     PlayerRating,
+    RatingPayload,
     RatingSystem,
     validate_match_mode,
     validate_rating_system,
@@ -80,19 +83,27 @@ def _record_involves_player(record: MatchRecord, player_name: str) -> bool:
     return player_name in team1 or player_name in team2
 
 
+@dataclass
+class _AdminPlayerStats:
+    active_match_count: int = 0
+    voided_match_count: int = 0
+    last_active_at: str | None = None
+    last_any_at: str | None = None
+
+
+def _parse_match_status(value: str) -> Literal["active", "voided"]:
+    if value == "active":
+        return "active"
+    if value == "voided":
+        return "voided"
+    raise ValueError("target status must be active or voided")
+
+
 def _build_admin_player_summaries(
     players: Mapping[str, PlayerRating],
     records: Sequence[MatchRecord],
 ) -> list[dict[str, object]]:
-    stats: dict[str, dict[str, object]] = {
-        name: {
-            "active_match_count": 0,
-            "voided_match_count": 0,
-            "last_active_at": None,
-            "last_any_at": None,
-        }
-        for name in players
-    }
+    stats: dict[str, _AdminPlayerStats] = {name: _AdminPlayerStats() for name in players}
     for record in records:
         status = record.get("status", "active")
         timestamp = str(record.get("timestamp", "") or "") or None
@@ -105,50 +116,52 @@ def _build_admin_player_summaries(
             if bucket is None:
                 continue
             if status == "active":
-                bucket["active_match_count"] = int(bucket["active_match_count"]) + 1
-                prev_active = bucket["last_active_at"]
-                if timestamp and (prev_active is None or timestamp > str(prev_active)):
-                    bucket["last_active_at"] = timestamp
+                bucket.active_match_count += 1
+                if timestamp and (
+                    bucket.last_active_at is None or timestamp > bucket.last_active_at
+                ):
+                    bucket.last_active_at = timestamp
             else:
-                bucket["voided_match_count"] = int(bucket["voided_match_count"]) + 1
-            prev_any = bucket["last_any_at"]
-            if timestamp and (prev_any is None or timestamp > str(prev_any)):
-                bucket["last_any_at"] = timestamp
+                bucket.voided_match_count += 1
+            if timestamp and (bucket.last_any_at is None or timestamp > bucket.last_any_at):
+                bucket.last_any_at = timestamp
 
-    items: list[dict[str, object]] = []
+    ranked_items: list[tuple[tuple[int, int, str, str], dict[str, object]]] = []
     for name, rating in players.items():
         bucket = stats[name]
-        active_count = int(bucket["active_match_count"])
-        voided_count = int(bucket["voided_match_count"])
+        active_count = bucket.active_match_count
+        voided_count = bucket.voided_match_count
         total_count = active_count + voided_count
-        last_match_at = bucket["last_active_at"] or bucket["last_any_at"]
-        items.append(
-            {
-                "name": name,
-                "display_name": capwords(name),
-                "active_match_count": active_count,
-                "voided_match_count": voided_count,
-                "total_match_count": total_count,
-                "last_match_at": last_match_at,
-                "level": round(playerLevel(rating), 2),
-                "offense_level": round(trueskill.expose(rating[0]), 2),
-                "defense_level": round(trueskill.expose(rating[1]), 2),
-                "offense_mu": round(rating[0].mu, 2),
-                "offense_sigma": round(rating[0].sigma, 2),
-                "defense_mu": round(rating[1].mu, 2),
-                "defense_sigma": round(rating[1].sigma, 2),
-            }
+        last_match_at = bucket.last_active_at or bucket.last_any_at
+        sort_key = (
+            0 if total_count == 0 else 1,
+            0 if active_count == 0 else 1,
+            last_match_at or "",
+            name,
+        )
+        ranked_items.append(
+            (
+                sort_key,
+                {
+                    "name": name,
+                    "display_name": capwords(name),
+                    "active_match_count": active_count,
+                    "voided_match_count": voided_count,
+                    "total_match_count": total_count,
+                    "last_match_at": last_match_at,
+                    "level": round(playerLevel(rating), 2),
+                    "offense_level": round(trueskill.expose(rating[0]), 2),
+                    "defense_level": round(trueskill.expose(rating[1]), 2),
+                    "offense_mu": round(rating[0].mu, 2),
+                    "offense_sigma": round(rating[0].sigma, 2),
+                    "defense_mu": round(rating[1].mu, 2),
+                    "defense_sigma": round(rating[1].sigma, 2),
+                },
+            )
         )
 
-    items.sort(
-        key=lambda item: (
-            0 if int(item["total_match_count"]) == 0 else 1,
-            0 if int(item["active_match_count"]) == 0 else 1,
-            str(item["last_match_at"] or ""),
-            str(item["name"]),
-        )
-    )
-    return items
+    ranked_items.sort(key=lambda entry: entry[0])
+    return [item for _, item in ranked_items]
 
 
 def _deletion_state_hash(
@@ -573,13 +586,12 @@ class ShelveWriteStore(BaseWriteStore):
         request_id: str,
         expected_version: int | None = None,
     ) -> MatchLifecycleResult:
-        if target_status not in {"active", "voided"}:
-            raise ValueError("target status must be active or voided")
+        normalized_status = _parse_match_status(target_status)
 
         with shelve.open(str(self.db_dir / "match_events")) as events:
             for event in events.values():
                 if event.get("request_id") == request_id:
-                    if event["match_id"] != match_id or event["to_status"] != target_status:
+                    if event["match_id"] != match_id or event["to_status"] != normalized_status:
                         raise LifecycleConflict(
                             "request ID was already used for another lifecycle change"
                         )
@@ -599,8 +611,8 @@ class ShelveWriteStore(BaseWriteStore):
         current_version = int(record.get("version", 1))
         if expected_version is not None and expected_version != current_version:
             raise LifecycleConflict("match version changed")
-        if current_status == target_status:
-            raise LifecycleConflict(f"match is already {target_status}")
+        if current_status == normalized_status:
+            raise LifecycleConflict(f"match is already {normalized_status}")
 
         with shelve.open(str(self.db_dir / "playerdb")) as players:
             current = dict(players.items())
@@ -610,9 +622,11 @@ class ShelveWriteStore(BaseWriteStore):
         ):
             raise ReplayParityError("materialized ratings do not match active history replay")
 
-        updated_record = dict(record)
-        updated_record["status"] = target_status
-        updated_record["version"] = current_version + 1
+        updated_record: MatchRecord = {
+            **record,
+            "status": normalized_status,
+            "version": current_version + 1,
+        }
         records[match_id] = updated_record
         replayed_after = self._replayed_local_ratings(records, current)
 
@@ -627,12 +641,12 @@ class ShelveWriteStore(BaseWriteStore):
                 events[event_id] = {
                     "id": event_id,
                     "match_id": match_id,
-                    "event_type": "restore" if target_status == "active" else "void",
+                    "event_type": "restore" if normalized_status == "active" else "void",
                     "actor_subject": actor_subject,
                     "reason": reason,
                     "request_id": request_id,
                     "from_status": current_status,
-                    "to_status": target_status,
+                    "to_status": normalized_status,
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
         except Exception:
@@ -645,7 +659,7 @@ class ShelveWriteStore(BaseWriteStore):
 
         return {
             "match_id": match_id,
-            "status": target_status,
+            "status": normalized_status,
             "version": current_version + 1,
             "idempotent": False,
         }
@@ -889,7 +903,7 @@ class NeonWriteStore(BaseWriteStore):
     def __init__(self, database_url: str):
         self.database_url = database_url
         try:
-            import psycopg  # type: ignore
+            import psycopg
         except ModuleNotFoundError as exc:
             raise RuntimeError("psycopg is required for Neon write store") from exc
         self._psycopg = psycopg
@@ -985,7 +999,7 @@ class NeonWriteStore(BaseWriteStore):
                 record["submitted_by"] = str(submitted_by)
             if idempotency_key:
                 record["idempotency_key"] = str(idempotency_key)
-            records.append(record)
+            records.append(cast(MatchRecord, record))
         return records
 
     @staticmethod
@@ -1412,7 +1426,7 @@ class NeonWriteStore(BaseWriteStore):
         return {"ok": True, "name": player_name.title()}
 
     @staticmethod
-    def _rating_payload(rating: PlayerRating) -> dict[str, float]:
+    def _rating_payload(rating: PlayerRating) -> RatingPayload:
         return {
             "offense_mu": float(rating[0].mu),
             "offense_sigma": float(rating[0].sigma),
@@ -1518,7 +1532,7 @@ class NeonWriteStore(BaseWriteStore):
                 history_id = f"{timestamp_iso}_{uuid4().hex[:8]}"
 
                 ordered_players = [name for name in players_to_lock]
-                players_payload = []
+                players_payload: list[MatchPlayerPayload] = []
                 for name in ordered_players:
                     players_payload.append(
                         {
@@ -1610,8 +1624,7 @@ class NeonWriteStore(BaseWriteStore):
         request_id: str,
         expected_version: int | None = None,
     ) -> MatchLifecycleResult:
-        if target_status not in {"active", "voided"}:
-            raise ValueError("target status must be active or voided")
+        normalized_status = _parse_match_status(target_status)
 
         with self._connect() as conn:
             with conn.cursor() as cur:
@@ -1628,7 +1641,7 @@ class NeonWriteStore(BaseWriteStore):
                 if existing_event:
                     if (
                         str(existing_event[0]) != match_id
-                        or str(existing_event[1]) != target_status
+                        or str(existing_event[1]) != normalized_status
                     ):
                         raise LifecycleConflict(
                             "request ID was already used for another lifecycle change"
@@ -1642,7 +1655,7 @@ class NeonWriteStore(BaseWriteStore):
                         raise RuntimeError("idempotent lifecycle event has no match")
                     return {
                         "match_id": str(existing_event[0]),
-                        "status": str(existing_match[0]),
+                        "status": _parse_match_status(str(existing_match[0])),
                         "version": int(existing_match[1]),
                         "idempotent": True,
                     }
@@ -1665,8 +1678,8 @@ class NeonWriteStore(BaseWriteStore):
                 current_version = int(row[1])
                 if expected_version is not None and expected_version != current_version:
                     raise LifecycleConflict("match version changed")
-                if current_status == target_status:
-                    raise LifecycleConflict(f"match is already {target_status}")
+                if current_status == normalized_status:
+                    raise LifecycleConflict(f"match is already {normalized_status}")
 
                 next_version = current_version + 1
                 cur.execute(
@@ -1675,7 +1688,7 @@ class NeonWriteStore(BaseWriteStore):
                     SET status = %s, version = %s
                     WHERE id = %s
                     """,
-                    (target_status, next_version, match_id),
+                    (normalized_status, next_version, match_id),
                 )
                 cur.execute(
                     """
@@ -1688,12 +1701,12 @@ class NeonWriteStore(BaseWriteStore):
                     (
                         uuid4().hex,
                         match_id,
-                        "restore" if target_status == "active" else "void",
+                        "restore" if normalized_status == "active" else "void",
                         actor_subject,
                         reason,
                         request_id,
                         current_status,
-                        target_status,
+                        normalized_status,
                     ),
                 )
 
@@ -1704,7 +1717,7 @@ class NeonWriteStore(BaseWriteStore):
 
         return {
             "match_id": match_id,
-            "status": target_status,
+            "status": normalized_status,
             "version": next_version,
             "idempotent": False,
         }

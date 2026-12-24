@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal, Protocol, Sequence, cast
+from typing import Literal, Protocol, Sequence
 from urllib.parse import urlsplit
 
 import httpx
@@ -67,7 +67,7 @@ class NeonUserRoleStore:
         return AuthActor(
             subject=str(row[0]),
             display_name=str(row[1]),
-            role=cast(AuthRole, role),
+            role=role,
         )
 
 

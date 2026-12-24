@@ -783,14 +783,14 @@
         }
         if (error && error.name === 'AbortError') {
           if (state.offline && !options.allowOffline) {
-            throw new Error(DEFAULT_OFFLINE_REASON);
+            throw new Error(DEFAULT_OFFLINE_REASON, { cause: error });
           }
-          throw new Error('Request timed out.');
+          throw new Error('Request timed out.', { cause: error });
         }
         if (!options.skipAutoOffline) {
           setOfflineMode(DEFAULT_OFFLINE_REASON);
         }
-        throw new Error(DEFAULT_OFFLINE_REASON);
+        throw new Error(DEFAULT_OFFLINE_REASON, { cause: error });
       } finally {
         window.clearTimeout(timeoutId);
         if (trackInFlightGet) {
@@ -1568,6 +1568,7 @@
       `</div>`;
     }
 
+    /* exported openPlayerH2H */
     function openPlayerH2H(playerKey, otherPlayerKey) {
       setStep(2);
       setMode('singles');
@@ -2020,6 +2021,7 @@
         .catch(() => { card.innerHTML = '<span class="muted">Could not load H2H data.</span>'; });
     }
 
+    /* exported toggleH2H */
     function toggleH2H() {
       state.h2hOpen = !state.h2hOpen;
       const card = document.getElementById('h2hCard');

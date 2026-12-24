@@ -76,6 +76,9 @@ docs/_build/
 backups/
 *.fusball-backup
 
+# Node dev tooling (ESLint)
+node_modules/
+
 # Runtime shelve database files (generated during app use)
 playerdb
 playerdb.bak

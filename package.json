@@ -1,0 +1,12 @@
+{
+  "name": "fusball-js-lint",
+  "private": true,
+  "scripts": {
+    "lint:js": "eslint app/static/js tests"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1"
+  }
+}

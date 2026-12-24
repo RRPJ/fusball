@@ -580,12 +580,10 @@
     rows.sort((a, b) => {
       const av = sortValueForRow(a, state.sortKey);
       const bv = sortValueForRow(b, state.sortKey);
-      let cmp = 0;
-      if (typeof av === 'string' && typeof bv === 'string') {
-        cmp = av.localeCompare(bv);
-      } else {
-        cmp = Number(av) - Number(bv);
-      }
+      let cmp =
+        typeof av === 'string' && typeof bv === 'string'
+          ? av.localeCompare(bv)
+          : Number(av) - Number(bv);
       if (cmp === 0) cmp = String(a.player_id).localeCompare(String(b.player_id));
       return state.sortDir === 'asc' ? cmp : -cmp;
     });

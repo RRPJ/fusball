@@ -1,6 +1,6 @@
 # Coding Standards
 
-> **Scope (review-only):** This document captures **review-stage judgement calls only**. Mechanical formatting, linting, import ordering, and automated CI checks are enforced by Ruff, Black, and `python scripts/check.py` (see [docs/development.md](docs/development.md#regression-and-style-checks)) and are intentionally omitted here.
+> **Scope (review-only):** This document captures **review-stage judgement calls only**. Mechanical formatting, linting, import ordering, static typechecking, and automated CI checks are enforced by Ruff, Black, `mypy`, `python scripts/check.py`, and `npm run lint:js` (see [docs/development.md](docs/development.md#regression-and-style-checks)) and are intentionally omitted here.
 
 Use canonical domain terms from [GLOSSARY.md](GLOSSARY.md) (**Form**, **Leaderboard**, **Player profile**, **Rating system**, **Stats**) consistently when reviewing changes against these rules.
 

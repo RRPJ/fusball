@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
+    from flask.typing import ResponseReturnValue
+
     from services.auth import AuthActor
     from services.store_contracts import BaseWriteStore
 
@@ -22,11 +24,11 @@ class PhoneApiContext:
     """Bag of request-scoped dependencies shared across phone API blueprints."""
 
     data_dir: Path
-    resolve_write_store: Callable[[], tuple["BaseWriteStore | None", object | None]]
+    resolve_write_store: Callable[[], tuple["BaseWriteStore | None", "ResponseReturnValue | None"]]
     managed_actor: Callable[[], "AuthActor | None"]
-    require_read_access: Callable[[], object | None]
-    require_write_access: Callable[[], object | None]
-    require_admin_access: Callable[[], object | None]
+    require_read_access: Callable[[], "ResponseReturnValue | None"]
+    require_write_access: Callable[[], "ResponseReturnValue | None"]
+    require_admin_access: Callable[[], "ResponseReturnValue | None"]
     resolve_display_names: Callable[[list[str]], dict[str, str]]
     acquire_write_lock: Callable[[str], bool]
     release_write_lock: Callable[[], None]

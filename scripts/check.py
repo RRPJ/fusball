@@ -11,6 +11,7 @@ from typing import TextIO
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VALID_MODES = ("all", "regression", "lint")
+MYPY_TARGETS = ("app/services", "app/blueprints")
 
 _UNITTEST_RUNNER_SNIPPET = (
     "import os, sys, unittest; "
@@ -121,6 +122,7 @@ def run_checks(
         for name, cmd in (
             ("ruff", [ctx.python_executable, "-m", "ruff", "check", *lint_targets]),
             ("black", [ctx.python_executable, "-m", "black", "--check", *lint_targets]),
+            ("mypy", [ctx.python_executable, "-m", "mypy", *MYPY_TARGETS]),
         ):
             _announce_step(name, ctx.stream)
             if not ctx.tool_checker(name):
@@ -155,7 +157,10 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default="all",
         choices=VALID_MODES,
-        help="Checks to run: all (default), regression (smoke + unittest), or lint (ruff + black).",
+        help=(
+            "Checks to run: all (default), regression (smoke + unittest), "
+            "or lint (ruff + black + mypy)."
+        ),
     )
     return parser
 
