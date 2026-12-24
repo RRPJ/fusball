@@ -238,45 +238,41 @@ repository.
 ## Regression And Style Checks
 
 Run the smallest relevant checks for the change, escalating to the full
-regression matrix for cross-cutting changes:
+verification runner for cross-cutting changes:
 
 | Change | Minimum useful verification |
 | --- | --- |
-| Phone routes, templates, or static assets | `python -m unittest test_public_leaderboard.py test_phone_browser.py test_phone_api.py test_auth.py` |
+| Phone routes, templates, or static assets | `python -m unittest test_public_leaderboard.py test_stats.py test_phone_browser.py test_phone_api.py test_auth.py` |
+| **Stats** (`/stats`) routes, metrics, or charts | `python -m unittest test_stats.py` |
 | Match/ranking behavior | `python -m unittest test_match_flow.py` |
 | Shared persistence/services | `python scripts/smoke_check.py` and `python -m unittest test_integration.py` |
 | Neon store or transactions | `python -m unittest test_neon_store.py` with PostgreSQL integration when applicable |
 | Neon migrations/data safety | `python -m unittest test_neon_migrations.py test_neon_data_safety.py` plus migration discovery and integrity checks against an explicitly selected non-production database |
-| Full regression | CI smoke and regression tests, Ruff, and Black below |
+| Full local verification (smoke, regression, Ruff, Black) | `python scripts/check.py` |
 
-The CI regression matrix runs:
+Use the cross-platform verification runner from any working directory on
+Windows PowerShell or Linux/macOS:
 
 ```powershell
-python scripts\smoke_check.py
-python -m unittest test_public_leaderboard.py test_phone_browser.py test_phone_api.py test_match_flow.py test_integration.py `
-  test_neon_store.py test_neon_migrations.py test_neon_data_safety.py test_auth.py
+python scripts/check.py             # smoke, discovered unittest suite, ruff, and black --check
+python scripts/check.py regression  # smoke and discovered unittest suite (requires only requirements.txt)
+python scripts/check.py lint        # ruff and black --check over app, api, top-level test_*.py, and scripts
 ```
 
-The public leaderboard and phone match-entry browser regressions use Chromium,
+`scripts/check.py` uses the active Python interpreter (`sys.executable`),
+anchors discovery to the repository root, automatically picks up top-level
+`test_*.py` modules (failing if zero tests are discovered), runs all selected
+steps before printing a pass/fail summary, and exits non-zero if any step
+fails or if `ruff`/`black` is missing in `lint` or default mode.
+
+The public **Leaderboard** and phone match-entry browser regressions use Chromium,
 Google Chrome, or Microsoft Edge when available and are skipped if none is
 installed. The phone test runs against an isolated local store; it also
 simulates failed and conflicting submissions without changing the production API.
 
-The PostgreSQL transaction tests require `TEST_DATABASE_URL`; without it,
-their database-backed cases are skipped.
-
-Lint and format:
-
-```powershell
-$tests = @(Get-ChildItem -File test_*.py | ForEach-Object { $_.Name })
-ruff check app api @tests scripts
-black --check app api @tests scripts
-```
-
-PowerShell passes the expanded test file list explicitly, matching the glob
-expansion performed by the CI shell. On Linux/macOS, the equivalent commands
-are `ruff check app api test_*.py scripts` and
-`black --check app api test_*.py scripts`.
+The PostgreSQL transaction tests (`python -m unittest test_neon_store.py`)
+require `TEST_DATABASE_URL`; without it, their database-backed cases are
+skipped.
 
 `master` is protected by a GitHub Ruleset requiring pull requests, up-to-date
 branches before merging, and all four GitHub Actions checks from

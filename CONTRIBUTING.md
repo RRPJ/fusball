@@ -31,10 +31,14 @@ Never point local experiments, Vercel Preview, migration tests, or restore drill
 
 ## Automated Checks
 
+Run `python scripts/check.py` locally to execute the full smoke, discovered
+regression, Ruff, and Black checks; see [docs/development.md](docs/development.md)
+for targeted checks and operational verification.
+
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs:
 
-- Ruff and Black on Python 3.11.
-- `python scripts/smoke_check.py` plus `test_phone_api.py`, `test_match_flow.py`, `test_integration.py`, `test_neon_store.py`, `test_neon_migrations.py`, `test_neon_data_safety.py`, and `test_auth.py` on Python 3.11 and 3.14.
+- `python scripts/check.py lint` (Ruff and Black) on Python 3.11.
+- `python scripts/check.py regression` (smoke check and all discovered top-level `test_*.py` suites) on Python 3.11 and 3.14.
 - `test_neon_store.py` against PostgreSQL 17 on Python 3.11 to verify transaction rollback behavior.
 
 ## Pull Request Checklist

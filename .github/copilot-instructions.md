@@ -51,15 +51,8 @@ Use the single-context glossary and ADR layout. See `docs/agents/domain.md`.
 
 ## Verification Baseline
 
-- Smoke: `python scripts/smoke_check.py`
-- Full regression: `python -m unittest test_phone_api.py test_match_flow.py test_integration.py test_neon_store.py test_neon_migrations.py test_neon_data_safety.py test_auth.py`
-- Lint: `ruff check app api test_*.py scripts`
-- Format: `black --check app api test_*.py scripts`
-- Auth smoke: `python scripts/smoke_phone_api_auth.py`
-- Neon migration discovery: `python scripts/migrate_neon_schema.py`
-- Neon integrity, with an explicitly selected database: `python scripts/check_neon_integrity.py`
-
-CI runs the smoke and seven unittest modules on Python 3.11 and 3.14, plus `test_neon_store.py` against PostgreSQL 17.
+- Canonical local verification (smoke, discovered top-level `unittest` suite, Ruff, and Black): `python scripts/check.py` (supports `regression` and `lint` modes).
+- See `docs/development.md` for the maintained verification matrix, including targeted test commands, PostgreSQL integration (`test_neon_store.py`), auth smoke, and Neon migration/integrity checks.
 
 ## Editing Rules
 
