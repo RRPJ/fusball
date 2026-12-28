@@ -20,7 +20,7 @@ _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _SUPPORTED_BROWSERS_TEXT = "Google Chrome, Chromium, or Microsoft Edge"
 _CHROME_PATH_NAMES = ("google-chrome", "chromium", "chromium-browser", "chrome")
 _EDGE_PATH_NAMES = ("msedge",)
-_STDERR_SNIPPET_LIMIT = 800
+_SNIPPET_LIMIT = 800
 _DATA_TEST_RESULT_RE = re.compile(r'data-test-result="([^"]+)"')
 
 DEFAULT_HEADLESS_FLAGS: tuple[str, ...] = (
@@ -235,7 +235,7 @@ def _select_stream_output(initial: str | bytes | None, post: str | bytes | None)
     return post_text if post_text else _coerce_text(initial)
 
 
-def _bound_snippet(text: str, limit: int = _STDERR_SNIPPET_LIMIT) -> str:
+def _bound_snippet(text: str, limit: int = _SNIPPET_LIMIT) -> str:
     cleaned = text.strip()
     if not cleaned:
         return "<empty>"
