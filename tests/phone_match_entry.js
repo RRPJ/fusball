@@ -34,16 +34,23 @@ window.addEventListener('load', async () => {
     }
     throw new Error(message);
   };
+  const presentPlayer = name => [...byId('presentPlayersPanel').querySelectorAll('button')]
+    .find(node => node.querySelector('.player-name')?.textContent === name);
+  const todayCount = name => presentPlayer(name)?.querySelector('.today-count')?.textContent;
   const selectPlayer = name => {
-    const button = [...byId('presentPlayersPanel').querySelectorAll('button')]
-      .find(node => node.textContent === name);
+    const button = presentPlayer(name);
     assert(button, `missing present player ${name}`);
     button.click();
   };
   const score = (team, value) => [...byId(`score${team}`).querySelectorAll('button')]
     .find(button => button.textContent === String(value)).click();
+  // Both runs share one store, so the doubles run starts after the singles match.
+  const expectedCounts = browserTestMode === 'doubles'
+    ? { before: '1 today', alice: '2 today', carol: '1 today' }
+    : { before: '0 today', alice: '1 today', carol: '0 today' };
   try {
     await waitFor(() => byId('presentPlayersPanel').textContent.includes('Alice'), 'players did not load');
+    await waitFor(() => todayCount('Alice') === expectedCounts.before, 'count missing before submit');
     assert(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
     byId('modeSingles').focus();
     assert(document.activeElement === byId('modeSingles'), 'mode must be keyboard focusable');
@@ -93,6 +100,14 @@ window.addEventListener('load', async () => {
     assert(last.key, 'idempotency key missing');
     assert(JSON.stringify(last.body.team1) === JSON.stringify(browserTestMode === 'doubles' ? ['bob', 'alice'] : ['alice']), 'red payload order');
     assert(JSON.stringify(last.body.team2) === JSON.stringify(browserTestMode === 'doubles' ? ['dave', 'carol'] : ['bob']), 'blue payload order');
+    await waitFor(() => todayCount('Alice') === expectedCounts.alice, 'count did not update after submit');
+    assert(todayCount('Carol') === expectedCounts.carol, 'wrong count for Carol');
+    if (browserTestMode === 'singles') {
+      byId('randomBtn').click();
+      await waitFor(() => byId('statusText').textContent.includes('Random lineup assigned'), 'random lineup failed');
+      const picked = [byId('valRedOff').textContent, byId('valBlueOff').textContent].sort();
+      assert(picked.join() === 'Carol,Dave', `random must pick the players who sat out, got ${picked}`);
+    }
     byId('stepBtn1').click();
     const aliceRow = [...byId('leaderboardBody').querySelectorAll('tr')]
       .find(row => row.textContent.includes('Alice'));

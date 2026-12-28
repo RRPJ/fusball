@@ -50,6 +50,7 @@
       offlineReason: '',
       players: [],
       activePlayers: [],
+      matchCounts: {},
       adminTab: 'matches',
       adminMatches: [],
       adminPlayers: [],
@@ -944,7 +945,13 @@
         const assignBtn = document.createElement('button');
         assignBtn.type = 'button';
         assignBtn.className = 'btn small present-player';
-        assignBtn.textContent = name;
+        const nameLabel = document.createElement('span');
+        nameLabel.className = 'player-name';
+        nameLabel.textContent = name;
+        const countLabel = document.createElement('span');
+        countLabel.className = 'today-count';
+        countLabel.textContent = `${state.matchCounts[name.toLowerCase()] || 0} today`;
+        assignBtn.append(nameLabel, ' ', countLabel);
         assignBtn.addEventListener('click', () => assignPlayer(name));
 
         const demoteBtn = document.createElement('button');
@@ -1129,11 +1136,18 @@
       return found || playerName;
     }
 
+    // A play session is one calendar day in the phone's local time.
+    function localDayStart() {
+      const midnight = new Date();
+      midnight.setHours(0, 0, 0, 0);
+      return midnight.toISOString();
+    }
+
     async function refreshPresence() {
       if (state.offline) {
         return;
       }
-      const response = await apiFetch('/api/presence', {
+      const response = await apiFetch(`/api/presence?day_start=${encodeURIComponent(localDayStart())}`, {
         trackKey: 'presence',
         trackLabel: 'active players',
       });
@@ -1142,7 +1156,18 @@
       }
       const payload = await response.json();
       state.activePlayers = (payload.items || []).map((name) => name.toLowerCase());
+      state.matchCounts = Object.fromEntries(
+        Object.entries(payload.match_counts || {}).map(([name, count]) => [name.toLowerCase(), count]),
+      );
       renderPlayerButtons();
+    }
+
+    function refreshPresenceInBackground() {
+      refreshPresence().catch((e) => {
+        if (!state.offline) {
+          setStatus(e.message, 'bad');
+        }
+      });
     }
 
     async function togglePresence(playerName, forceActive = null) {
@@ -1195,7 +1220,7 @@
       const response = await apiFetch('/api/lineup/random', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: state.mode }),
+        body: JSON.stringify({ mode: state.mode, day_start: localDayStart() }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -1204,6 +1229,8 @@
       }
       applySelectedFromApi(payload.selected || {});
       setStatus('Random lineup assigned from active players.', 'ok');
+      // Another phone may have submitted a match since the counts were shown.
+      refreshPresenceInBackground();
     }
 
     async function autoBalanceLineup() {
@@ -1843,6 +1870,9 @@
       document.getElementById('nextBtn').disabled = !isStepComplete(state.step);
       if (state.step === 4) {
         updateReview();
+      }
+      if (state.step === 2) {
+        refreshPresenceInBackground();
       }
     }
 
@@ -2626,6 +2656,11 @@
     stepButtons[3].addEventListener('click', () => setStep(3));
     stepButtons[4].addEventListener('click', () => setStep(4));
     adminNavBtn.addEventListener('click', showAdminView);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.step === 2) {
+        refreshPresenceInBackground();
+      }
+    });
     document.getElementById('adminTabMatchesBtn').addEventListener('click', () => setAdminTab('matches'));
     document.getElementById('adminTabPlayersBtn').addEventListener('click', () => setAdminTab('players'));
 

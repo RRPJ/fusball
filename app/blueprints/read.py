@@ -16,6 +16,7 @@ from services.domain_models import (
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
+from services.phone_validation import parse_day_start
 
 
 def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
@@ -117,12 +118,25 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         if denied is not None:
             return denied
 
+        raw_day_start = request.args.get("day_start")
+        day_start = None
+        if raw_day_start is not None:
+            try:
+                day_start = parse_day_start(raw_day_start)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
             return error_response
         assert store is not None
-        active = sorted(capwords(name) for name in store.list_active_presence())
-        return jsonify({"count": len(active), "items": active})
+        present = sorted(store.list_active_presence(), key=capwords)
+        active = [capwords(name) for name in present]
+        result: dict[str, object] = {"count": len(active), "items": active}
+        if day_start is not None:
+            counts = store.query_match_counts(day_start)
+            result["match_counts"] = {capwords(name): counts.get(name, 0) for name in present}
+        return jsonify(result)
 
     @bp.get("/api/h2h")
     def h2h() -> ResponseReturnValue:

@@ -273,6 +273,17 @@ Returns players currently marked active.
   `NOW()`. Rows expire after eight hours.
 - Shelve: an in-process set for the lifetime of the server/store instance.
 
+Optional query parameter `day_start` takes the same value as for
+[`POST /api/lineup/random`](#post-apilineuprandom). With it, the response also
+reports each present player's match count in the current play session, keyed by
+the names in `items`:
+
+```json
+{"count": 2, "items": ["Alice", "Bob"], "match_counts": {"Alice": 1, "Bob": 0}}
+```
+
+An invalid `day_start` returns `400`.
+
 ### `GET /api/odds`
 
 Query parameters:
@@ -364,12 +375,21 @@ Clears all active presence for the selected store and returns `200`.
 Body:
 
 ```json
-{"mode": "singles"}
+{"mode": "singles", "day_start": "2026-03-09T23:00:00.000Z"}
 ```
 
-`mode` is `singles` or `doubles`. The route selects from active known players
-and returns `400` when too few are present. This is a computation endpoint and
-does not persist a match.
+`mode` is `singles` or `doubles`. `day_start` is required: the instant the
+phone's current day began (its local midnight), as ISO 8601 with a UTC offset
+or `Z`. The server never infers it from its own time zone.
+
+The route picks from present known players, favouring those with the fewest
+matches in the current play session. A player's count is the number of
+non-voided matches, singles or doubles, they appear in since `day_start`. A
+player with a lower count is always picked before one with a higher count; ties
+at the cut-off and positions among the picked players are random.
+
+Returns `400` when `day_start` is missing or invalid, or when too few players
+are present. This is a computation endpoint and does not persist a match.
 
 ### `POST /api/lineup/auto`
 

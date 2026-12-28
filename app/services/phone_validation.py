@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import random
 import re
+from datetime import datetime
+from typing import Mapping
 
 from services.store_contracts import BaseWriteStore
 
@@ -54,12 +56,31 @@ def required_slots_for_mode(mode: str) -> list[str]:
     raise ValueError("mode must be 'singles' or 'doubles'")
 
 
-def lineup_from_active_players(active_players: set[str], mode: str) -> dict[str, str | None]:
+def parse_day_start(value: object) -> datetime:
+    """Parse the instant the phone's local day began."""
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+        else:
+            if parsed.tzinfo is not None:
+                return parsed
+    raise ValueError("day_start must be an ISO 8601 time with a UTC offset")
+
+
+def lineup_from_active_players(
+    active_players: set[str], mode: str, match_counts: Mapping[str, int]
+) -> dict[str, str | None]:
     required_slots = required_slots_for_mode(mode)
     if len(active_players) < len(required_slots):
         raise ValueError(f"need at least {len(required_slots)} active players for {mode}")
 
-    picked = random.sample(sorted(active_players), len(required_slots))
+    # The stable sort keeps the shuffled order among players with equal counts.
+    shuffled = random.sample(sorted(active_players), len(active_players))
+    by_fewest_matches = sorted(shuffled, key=lambda name: match_counts.get(name, 0))
+    picked = by_fewest_matches[: len(required_slots)]
+    random.shuffle(picked)
     selected = default_selected_slots()
     for index, slot in enumerate(required_slots):
         selected[slot] = picked[index]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, Sequence, overload
 
@@ -83,6 +84,11 @@ class PlayerRepository(ABC):
 
 
 class HistoryRepository(ABC):
+    @abstractmethod
+    def query_match_counts(self, since: datetime) -> dict[str, int]:
+        """Return each player's active match count from `since` onwards."""
+        raise NotImplementedError
+
     @abstractmethod
     def list_match_lifecycle(
         self,

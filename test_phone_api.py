@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from uuid import uuid4
 
 import trueskill
 from werkzeug.security import generate_password_hash
@@ -533,7 +534,7 @@ class PhoneApiTests(unittest.TestCase):
 
             lineup_resp = client.post(
                 "/api/lineup/random",
-                json={"mode": "doubles"},
+                json={"mode": "doubles", "day_start": "2000-01-01T00:00:00Z"},
                 headers={"X-Operator-Token": self.operator_token},
             )
             self.assertEqual(lineup_resp.status_code, 200)
@@ -548,6 +549,109 @@ class PhoneApiTests(unittest.TestCase):
             }
             self.assertEqual(len(chosen), 4)
             self.assertTrue(chosen.issubset({"alice", "bob", "carol", "dave"}))
+
+    def _client_with_present_players(self, db_dir: Path, present: list[str]):
+        with shelve.open(str(db_dir / "playerdb")) as players:
+            for name in present:
+                players[name] = (trueskill.Rating(), trueskill.Rating())
+        client = create_app(db_dir=db_dir, operator_token=self.operator_token).test_client()
+        client.environ_base["HTTP_X_OPERATOR_TOKEN"] = self.operator_token
+        for name in present:
+            response = client.post("/api/presence", json={"name": name, "active": True})
+            self.assertEqual(response.status_code, 200)
+        return client
+
+    def _play(self, client, team1: list[str], team2: list[str]) -> str:
+        response = client.post(
+            "/api/matches",
+            json={"team1": team1, "team2": team2, "score1": 5, "score2": 3},
+            headers={"Idempotency-Key": uuid4().hex},
+        )
+        self.assertEqual(response.status_code, 201, response.get_json())
+        return response.get_json()["match_id"]
+
+    def _random_picks(self, client, mode: str, day_start: str) -> set[str]:
+        response = client.post("/api/lineup/random", json={"mode": mode, "day_start": day_start})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        return {name for name in response.get_json()["selected"].values() if name}
+
+    def test_random_lineup_picks_players_with_fewest_matches_today(self) -> None:
+        day_start = "2000-01-01T00:00:00Z"
+        with TemporaryDirectory() as tmpdir:
+            client = self._client_with_present_players(
+                Path(tmpdir), ["alice", "bob", "carol", "dave", "eve", "frank"]
+            )
+            self._play(client, ["alice", "bob"], ["carol", "dave"])
+            self._play(client, ["alice"], ["bob"])
+
+            # Today's counts: alice 2, bob 2, carol 1, dave 1, eve 0, frank 0.
+            for _ in range(20):
+                self.assertEqual(self._random_picks(client, "singles", day_start), {"eve", "frank"})
+                self.assertEqual(
+                    self._random_picks(client, "doubles", day_start),
+                    {"carol", "dave", "eve", "frank"},
+                )
+
+    def test_presence_reports_todays_match_counts_through_void_and_restore(self) -> None:
+        def counts(client) -> dict[str, int]:
+            response = client.get("/api/presence?day_start=2000-01-01T00:00:00Z")
+            self.assertEqual(response.status_code, 200, response.get_json())
+            return response.get_json()["match_counts"]
+
+        with TemporaryDirectory() as tmpdir:
+            db_dir = Path(tmpdir)
+            client = self._client_with_present_players(db_dir, ["alice", "bob", "carol"])
+            self.assertEqual(counts(client), {"Alice": 0, "Bob": 0, "Carol": 0})
+
+            match_id = self._play(client, ["alice"], ["bob"])
+            self.assertEqual(counts(client), {"Alice": 1, "Bob": 1, "Carol": 0})
+
+            store = ShelveWriteStore(db_dir)
+            store.change_match_status(match_id, "voided", "admin", "wrong score", "void-1")
+            self.assertEqual(counts(client), {"Alice": 0, "Bob": 0, "Carol": 0})
+
+            store.change_match_status(match_id, "active", "admin", "score was right", "restore-1")
+            self.assertEqual(counts(client), {"Alice": 1, "Bob": 1, "Carol": 0})
+
+    def test_play_session_starts_at_the_phones_local_midnight(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            db_dir = Path(tmpdir)
+            client = self._client_with_present_players(db_dir, ["alice", "bob", "carol", "dave"])
+            with shelve.open(str(db_dir / "match_history")) as history:
+                for timestamp, team1, team2 in (
+                    ("2026-03-09T22:30:00.000000Z", "carol", "dave"),
+                    ("2026-03-09T23:30:00.000000Z", "alice", "bob"),
+                ):
+                    history[timestamp] = {
+                        "timestamp": timestamp,
+                        "team1": [team1],
+                        "team2": [team2],
+                    }
+
+            # Midnight in UTC+1: both matches fall on 9 March in UTC, one on 10 March locally.
+            day_start = "2026-03-10T00:00:00+01:00"
+            response = client.get("/api/presence", query_string={"day_start": day_start})
+            self.assertEqual(
+                response.get_json()["match_counts"],
+                {"Alice": 1, "Bob": 1, "Carol": 0, "Dave": 0},
+            )
+            self.assertEqual(self._random_picks(client, "singles", day_start), {"carol", "dave"})
+
+    def test_day_start_must_be_a_time_with_a_utc_offset(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            client = self._client_with_present_players(Path(tmpdir), ["alice", "bob"])
+
+            for day_start in (None, "", "yesterday", "2026-03-10", "2026-03-10T00:00:00", 0):
+                with self.subTest(day_start=day_start):
+                    response = client.post(
+                        "/api/lineup/random", json={"mode": "singles", "day_start": day_start}
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("day_start", response.get_json()["error"])
+
+            invalid = client.get("/api/presence?day_start=2026-03-10T00:00:00")
+            self.assertEqual(invalid.status_code, 400)
+            self.assertNotIn("match_counts", client.get("/api/presence").get_json())
 
     def test_auto_lineup_reorders_to_best_balance(self) -> None:
         with TemporaryDirectory() as tmpdir:

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import shelve
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 from uuid import uuid4
 
 import trueskill
@@ -600,6 +601,19 @@ def _scope_window_utc(
         raise ValueError(f"unsupported scope: {scope}")
 
     return start_local.astimezone(timezone.utc), now_utc
+
+
+def match_counts_since(records: Iterable[MatchRecord], since: datetime) -> dict[str, int]:
+    """Count the active matches each player appears in from `since` onwards."""
+    counts: Counter[str] = Counter()
+    for record in records:
+        if record.get("status", "active") != "active":
+            continue
+        ts = _parse_timestamp_utc(record.get("timestamp", ""))
+        if ts is None or ts < since:
+            continue
+        counts.update(name.lower() for name in (*record.get("team1", []), *record.get("team2", [])))
+    return dict(counts)
 
 
 def records_for_scope(
