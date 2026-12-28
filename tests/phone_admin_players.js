@@ -27,7 +27,7 @@ window.addEventListener('load', async () => {
     await waitFor(() => byId('managedAuthStatus').textContent.includes('Signed in'), 'sign-in missing');
     await waitFor(() => byId('adminNavBtn').getClientRects().length > 0, 'admin nav missing');
 
-    // Pick Target into a lineup slot before deleting to verify Undo cannot resurrect them
+    // Pick Target into a lineup slot so deletion must remove them from it
     byId('stepBtn2').click();
     await waitFor(
       () => Array.from(byId('presentPlayersPanel').querySelectorAll('.player-name')).some((b) => b.textContent.trim() === 'Target'),
@@ -108,11 +108,8 @@ window.addEventListener('load', async () => {
     );
     assert(!byId('adminMatchesList').textContent.includes('target'), 'deleted match still shown in admin matches');
 
-    // Lineup Undo must not resurrect the deleted player
     byId('stepBtn2').click();
     assert(byId('valRedOff').textContent.trim() !== 'Target', 'deleted player remained in Red Offense');
-    byId('undoBtn').click();
-    assert(byId('valRedOff').textContent.trim() !== 'Target', 'Undo resurrected deleted player');
 
     document.body.dataset.testResult = 'pass';
   } catch (error) {

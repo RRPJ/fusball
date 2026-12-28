@@ -6,6 +6,7 @@ import shelve
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -534,7 +535,7 @@ class PhoneApiTests(unittest.TestCase):
 
             lineup_resp = client.post(
                 "/api/lineup/random",
-                json={"mode": "doubles", "day_start": "2000-01-01T00:00:00Z"},
+                json={"mode": "doubles"},
                 headers={"X-Operator-Token": self.operator_token},
             )
             self.assertEqual(lineup_resp.status_code, 200)
@@ -570,12 +571,26 @@ class PhoneApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()["match_id"]
 
-    def _random_picks(self, client, mode: str, day_start: str) -> set[str]:
-        response = client.post("/api/lineup/random", json={"mode": mode, "day_start": day_start})
+    def _suggested_picks(self, client, mode: str, day_start: str) -> set[str]:
+        response = client.post("/api/lineup/suggest", json={"mode": mode, "day_start": day_start})
         self.assertEqual(response.status_code, 200, response.get_json())
         return {name for name in response.get_json()["selected"].values() if name}
 
-    def test_random_lineup_picks_players_with_fewest_matches_today(self) -> None:
+    def test_random_lineup_ignores_todays_match_counts(self) -> None:
+        present = ["alice", "bob", "carol", "dave"]
+        with TemporaryDirectory() as tmpdir:
+            client = self._client_with_present_players(Path(tmpdir), present)
+            self._play(client, ["alice"], ["bob"])
+
+            picked: set[str] = set()
+            for _ in range(100):
+                response = client.post("/api/lineup/random", json={"mode": "singles"})
+                self.assertEqual(response.status_code, 200, response.get_json())
+                picked.update(name for name in response.get_json()["selected"].values() if name)
+
+            self.assertEqual(picked, set(present))
+
+    def test_suggested_lineup_picks_players_with_fewest_matches_today(self) -> None:
         day_start = "2000-01-01T00:00:00Z"
         with TemporaryDirectory() as tmpdir:
             client = self._client_with_present_players(
@@ -586,10 +601,50 @@ class PhoneApiTests(unittest.TestCase):
 
             # Today's counts: alice 2, bob 2, carol 1, dave 1, eve 0, frank 0.
             for _ in range(20):
-                self.assertEqual(self._random_picks(client, "singles", day_start), {"eve", "frank"})
                 self.assertEqual(
-                    self._random_picks(client, "doubles", day_start),
+                    self._suggested_picks(client, "singles", day_start), {"eve", "frank"}
+                )
+                self.assertEqual(
+                    self._suggested_picks(client, "doubles", day_start),
                     {"carol", "dave", "eve", "frank"},
+                )
+
+    def test_suggested_doubles_lineup_is_the_most_balanced_arrangement(self) -> None:
+        # (offense mu, defense mu) per player.
+        skills = {"alice": (38, 28), "bob": (30, 36), "carol": (34, 30), "dave": (26, 34)}
+        ratings = {
+            name: (trueskill.Rating(mu=off, sigma=4), trueskill.Rating(mu=deff, sigma=4))
+            for name, (off, deff) in skills.items()
+        }
+
+        def quality(red_off: str, red_def: str, blue_off: str, blue_def: str) -> float:
+            return trueskill.quality(
+                [
+                    (ratings[red_off][0], ratings[red_def][1]),
+                    (ratings[blue_off][0], ratings[blue_def][1]),
+                ]
+            )
+
+        best = max(quality(*order) for order in permutations(skills))
+        with TemporaryDirectory() as tmpdir:
+            client = self._client_with_present_players(Path(tmpdir), list(skills))
+            with shelve.open(str(Path(tmpdir) / "playerdb")) as players:
+                players.update(ratings)
+
+            for _ in range(20):
+                response = client.post(
+                    "/api/lineup/suggest",
+                    json={"mode": "doubles", "day_start": "2000-01-01T00:00:00Z"},
+                )
+                selected = response.get_json()["selected"]
+                self.assertAlmostEqual(
+                    quality(
+                        selected["red_offense"],
+                        selected["red_defense"],
+                        selected["blue_offense"],
+                        selected["blue_defense"],
+                    ),
+                    best,
                 )
 
     def test_presence_reports_todays_match_counts_through_void_and_restore(self) -> None:
@@ -635,7 +690,7 @@ class PhoneApiTests(unittest.TestCase):
                 response.get_json()["match_counts"],
                 {"Alice": 1, "Bob": 1, "Carol": 0, "Dave": 0},
             )
-            self.assertEqual(self._random_picks(client, "singles", day_start), {"carol", "dave"})
+            self.assertEqual(self._suggested_picks(client, "singles", day_start), {"carol", "dave"})
 
     def test_day_start_must_be_a_time_with_a_utc_offset(self) -> None:
         with TemporaryDirectory() as tmpdir:
@@ -644,7 +699,7 @@ class PhoneApiTests(unittest.TestCase):
             for day_start in (None, "", "yesterday", "2026-03-10", "2026-03-10T00:00:00", 0):
                 with self.subTest(day_start=day_start):
                     response = client.post(
-                        "/api/lineup/random", json={"mode": "singles", "day_start": day_start}
+                        "/api/lineup/suggest", json={"mode": "singles", "day_start": day_start}
                     )
                     self.assertEqual(response.status_code, 400)
                     self.assertIn("day_start", response.get_json()["error"])

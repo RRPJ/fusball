@@ -32,13 +32,8 @@ maintainability milestones are recorded in
 
 ## Rotation And Next-Match Suggestions
 
-- [ ] Suggest the next participants from active presence and recent match
-  history while keeping operator choice authoritative.
 - [ ] Detect and surface players who have sat out unusually long or played too
   many consecutive matches.
-- [ ] Connect rotation suggestions to the existing random and auto-balance
-  lineup helpers so a suggested group can be assigned and balanced with one
-  action.
 
 ## Post-Match Recap And Sessions
 

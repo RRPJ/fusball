@@ -221,6 +221,52 @@ class PhoneBrowserTests(unittest.TestCase):
                 thread.join()
                 server.server_close()
 
+    def test_lineup_buttons_and_slots_in_browser(self) -> None:
+        browser = require_browser(self)
+
+        with TemporaryDirectory(prefix="fusball-phone-") as directory:
+            db_dir = Path(directory)
+            store = ShelveWriteStore(db_dir)
+            for name in ("alice", "bob", "carol", "dave"):
+                store.add_player(name)
+                store.set_presence(name, True)
+            store.add_player("eve")
+            store.set_presence("eve", True)
+            app = create_app(db_dir=db_dir, operator_token="test-token", write_store=store)
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = (ROOT / "tests" / "phone_lineup.js").read_text(encoding="utf-8")
+                    html = (
+                        response.get_data(as_text=True)
+                        .replace(
+                            "<script>const AUTH_MODE",
+                            "<script>sessionStorage.setItem("
+                            "'fusball_write_pin', 'test-token');</script>"
+                            "<script>const AUTH_MODE",
+                        )
+                        .replace("</body>", f"<script>{script}</script></body>")
+                    )
+                    response.set_data(html)
+                return response
+
+            server = make_quiet_server(app)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    window_size="390,844",
+                    virtual_time_budget_ms=15000,
+                )
+                assert_browser_test_passed(self, result)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_admin_player_deletion_in_browser(self) -> None:
         browser = require_browser(self)
 

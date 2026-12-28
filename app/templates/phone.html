@@ -58,17 +58,16 @@
         <button id='slotBlueDef' class='btn slot' type='button'><span class='label'>Blue Defense</span><span id='valBlueDef' class='value'>Optional in singles</span></button>
         <button id='slotBlueOff' class='btn slot' type='button'><span class='label'>Blue Offense</span><span id='valBlueOff' class='value'>Tap a player</span></button>
       </div>
-      <div class='row' style='margin-bottom:10px;'>
-        <button id='swapSidesBtn' class='btn small' type='button'>Swap Sides</button>
-        <button id='swapRedBtn' class='btn small' type='button'>Swap Red</button>
-        <button id='swapBlueBtn' class='btn small' type='button'>Swap Blue</button>
-        <button id='randomBtn' class='btn small' type='button'>Random</button>
-        <button id='autoBtn' class='btn small' type='button'>Auto</button>
-        <button id='undoBtn' class='btn small' type='button'>Undo Last Pick</button>
-        <button id='clearBtn' class='btn small' type='button'>Clear</button>
+      <div id='lineupActions' class='lineup-actions'>
+        <button id='suggestBtn' class='btn primary' type='button'>Suggest</button>
+        <div class='row'>
+          <button id='balanceBtn' class='btn small' type='button'>Balance teams</button>
+          <button id='randomBtn' class='btn small' type='button'>Random</button>
+          <button id='clearBtn' class='btn small' type='button'>Clear</button>
+        </div>
       </div>
       <div id='oddsText' class='status' style='margin-top:2px;'></div>
-      <div id='presenceStatus' class='status'>No active players selected.</div>
+      <div id='presenceStatus' class='status'>No present players selected.</div>
       <div class='presence-list'>
         <h3 id='presentPlayersHeading'>Present Players (tap to assign)</h3>
         <div id='presentPlayersPanel' class='players'></div>
