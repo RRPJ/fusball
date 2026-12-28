@@ -4,8 +4,13 @@ const requestedUrls = [];
 let heldSuggestion = null;
 let suggestionAnswered = false;
 let suggestionUnavailable = false;
+let heldSubmit = null;
 window.fetch = async (url, options) => {
   requestedUrls.push(String(url));
+  if (url === '/api/matches' && heldSubmit) {
+    await heldSubmit;
+    heldSubmit = null;
+  }
   if (url === '/api/lineup/suggest' && suggestionUnavailable) {
     return new Response('{}', { status: 503 });
   }
@@ -241,6 +246,43 @@ window.addEventListener('load', async () => {
     await pause();
     assertSlots(empty, 'RedDef', 'too few present players leaves the slots empty');
     assertSubmitReported();
+
+    [...byId('awayPlayersPanel').querySelectorAll('button')].find(button => button.textContent === 'Dave').click();
+    await waitFor(() => status() === 'Dave marked present.', `Dave not marked present: ${status()}`);
+    await click('suggestBtn', 'Suggested lineup assigned');
+    let releaseSubmit;
+    heldSubmit = new Promise(resolve => { releaseSubmit = resolve; });
+    const submitted = submit();
+    byId('stepBtn2').click();
+    tap('RedDef');
+    byId('stepBtn1').click();
+    byId('modeDoubles').click();
+    requestedUrls.length = 0;
+    releaseSubmit();
+    await submitted;
+    assert(requestedUrls.includes('/api/lineup/suggest'), 'a tap that changes nothing must not cancel the suggestion');
+    await waitFor(() => !lineup().includes('Tap a player'), 'no suggestion after a submit with stray taps');
+
+    byId('clearBtn').click();
+    heldSuggestion = new Promise(resolve => { releaseSuggestion = resolve; });
+    byId('suggestBtn').click();
+    byId('modeDoubles').click();
+    releaseSuggestion();
+    await waitFor(() => status().includes('Suggested lineup assigned'), 'picking the same mode discarded a suggestion');
+
+    byId('clearBtn').click();
+    byId('stepBtn1').click();
+    const profile = [...byId('leaderboardBody').querySelectorAll('button')]
+      .find(button => button.textContent.includes('Alice'));
+    profile.click();
+    const openH2H = () => [...byId('leaderboardBody').querySelectorAll('button')]
+      .find(button => button.textContent === 'Open H2H');
+    await waitFor(openH2H, 'Open H2H missing');
+    openH2H().click();
+    const shown = lineup();
+    assert(highlighted() === '', `Open H2H fills the lineup, highlight is "${highlighted()}"`);
+    tap('BlueOff');
+    assertSlots(shown, 'BlueOff', 'one tap after Open H2H must not swap');
 
     document.body.dataset.testResult = 'pass';
   } catch (error) {

@@ -43,8 +43,8 @@ token grants correction access.
 
 | Endpoint | Required permission | Behavior |
 | --- | --- | --- |
-| `POST /api/presence` | write | Mark one existing player active/inactive |
-| `POST /api/presence/clear` | write | Clear active presence |
+| `POST /api/presence` | write | Mark one existing player present or away |
+| `POST /api/presence/clear` | write | Clear presence |
 | `POST /api/lineup/suggest` | write | Suggest a balanced lineup of the present players who have played least today |
 | `POST /api/lineup/random` | write | Draw a random lineup from present players |
 | `POST /api/lineup/auto` | write | Balance the teams of a chosen four |
@@ -91,8 +91,8 @@ still enforces the caller's write permission.
 - Suggest favours the players with the fewest non-voided matches since
   `day_start`; ties are random. In doubles it then balances teams and positions.
 - Random is a uniform draw of players, teams and positions.
-- Auto lineup (Balance teams) is doubles-only.
-- Auto lineup requires all four named slots and four unique existing players.
+- Balance teams (`/api/lineup/auto`) is doubles-only.
+- Balance teams requires all four named slots and four unique existing players.
 
 ### Phone Lineup Behaviour
 

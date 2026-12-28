@@ -484,6 +484,7 @@
       state.offline = true;
       state.offlineReason = nextReason;
       state.lastOfflineAt = Date.now();
+      state.lineupVersion += 1;
       abortInFlightGets();
       document.body.classList.add('offline');
       leaderboardSection.classList.add('active');
@@ -809,8 +810,10 @@
         setStatus('API offline. Leaderboard cache only.', 'bad');
         return;
       }
+      if (mode !== state.mode) {
+        state.lineupVersion += 1;
+      }
       state.mode = mode;
-      state.lineupVersion += 1;
       document.getElementById('modeSingles').classList.toggle('active', mode === 'singles');
       document.getElementById('modeDoubles').classList.toggle('active', mode === 'doubles');
       slotToElement.red_defense.style.opacity = mode === 'doubles' ? '1' : '0.6';
@@ -1241,13 +1244,22 @@
     // Applies a server-built lineup, unless the operator has touched the lineup since asking for it.
     async function requestLineup(kind, body, options = {}) {
       const version = ++state.lineupVersion;
-      const response = await apiFetch(`/api/lineup/${kind}`, {
-        ...options,
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const payload = await response.json().catch(() => ({}));
+      let response;
+      let payload;
+      try {
+        response = await apiFetch(`/api/lineup/${kind}`, {
+          ...options,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        payload = await response.json().catch(() => ({}));
+      } catch (error) {
+        if (version !== state.lineupVersion) {
+          return null;
+        }
+        throw error;
+      }
       if (version !== state.lineupVersion) {
         return null;
       }
@@ -1638,6 +1650,8 @@
       state.selected.blue_offense = displayNameForKey(otherPlayerKey);
       state.selected.red_defense = null;
       state.selected.blue_defense = null;
+      state.lineupVersion += 1;
+      setActiveSlot(firstEmptySlot());
       state.h2hOpen = true;
       renderSlots();
       updateSummary();
@@ -2175,7 +2189,8 @@
       }
 
       state.isSubmitting = true;
-      const lineupAtSubmit = state.lineupVersion;
+      // Compares players, not edits, so taps that change nothing still get a suggestion.
+      const lineupAtSubmit = JSON.stringify(state.selected);
       const submitBtn = document.getElementById('submitBtn');
       const originalSubmitLabel = submitBtn.textContent;
       submitBtn.disabled = true;
@@ -2203,7 +2218,7 @@
 
         setStatus('Result submitted. Leaderboard refreshed.', 'ok');
         resetScore();
-        if (state.lineupVersion === lineupAtSubmit) {
+        if (JSON.stringify(state.selected) === lineupAtSubmit) {
           suggestNextLineup();
         }
         await refreshLeaderboard();
@@ -2607,6 +2622,7 @@
         }
 
         const deletedKey = String(payload.player || preview.player).toLowerCase();
+        state.lineupVersion += 1;
         for (const slot of Object.keys(state.selected)) {
           if (state.selected[slot] && state.selected[slot].toLowerCase() === deletedKey) {
             state.selected[slot] = null;

@@ -267,7 +267,7 @@ Returns display-cased player names:
 
 ### `GET /api/presence`
 
-Returns players currently marked active.
+Returns players currently present.
 
 - Neon: durable `player_presence` rows whose `expires_at` is later than
   `NOW()`. Rows expire after eight hours.
@@ -368,7 +368,7 @@ Locally it updates the process-local set. Success returns `200`.
 
 ### `POST /api/presence/clear`
 
-Clears all active presence for the selected store and returns `200`.
+Clears all presence for the selected store and returns `200`.
 
 ### `POST /api/lineup/suggest`
 

@@ -93,7 +93,7 @@ def validate_auto_payload(payload: object) -> dict[str, str]:
 
     mode = payload.get("mode")
     if mode != "doubles":
-        raise ValueError("auto lineup is only available for doubles")
+        raise ValueError("balancing teams is only available for doubles")
 
     selected_raw = payload.get("selected")
     if not isinstance(selected_raw, dict):
@@ -104,11 +104,11 @@ def validate_auto_payload(payload: object) -> dict[str, str]:
     for slot in slots:
         value = selected_raw.get(slot)
         if not isinstance(value, str) or not value.strip():
-            raise ValueError("auto lineup requires all four selected players")
+            raise ValueError("balancing teams requires all four selected players")
         selected[slot] = normalize_player_name(value)
 
     if len(set(selected.values())) != 4:
-        raise ValueError("auto lineup requires four unique players")
+        raise ValueError("balancing teams requires four unique players")
 
     return selected
 
