@@ -10,9 +10,13 @@ from unittest.mock import patch
 
 import trueskill
 from flask import request
-from werkzeug.serving import make_server
 
-from tests.browser_helper import require_browser, run_headless_dom_dump
+from tests.browser_helper import (
+    assert_browser_test_passed,
+    make_quiet_server,
+    require_browser,
+    run_headless_dom_dump,
+)
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "app"))
@@ -63,7 +67,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     )
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -72,8 +76,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     browser=browser,
                     virtual_time_budget_ms=15000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -126,7 +129,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -142,8 +145,7 @@ class PhoneBrowserTests(unittest.TestCase):
                             window_size=viewport,
                             virtual_time_budget_ms=15000,
                         )
-                        marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                        self.assertEqual(marker.group(1) if marker else "no result", "pass")
+                        assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -201,7 +203,7 @@ class PhoneBrowserTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200, response.data)
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -213,8 +215,7 @@ class PhoneBrowserTests(unittest.TestCase):
                             window_size=viewport,
                             virtual_time_budget_ms=15000,
                         )
-                        marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                        self.assertEqual(marker.group(1) if marker else "no result", "pass")
+                        assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -263,7 +264,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -273,8 +274,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     window_size="1200,900",
                     virtual_time_budget_ms=15000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass")
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -368,7 +368,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -378,8 +378,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     window_size="1200,900",
                     virtual_time_budget_ms=15000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass")
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -425,7 +424,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -434,8 +433,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     browser=browser,
                     virtual_time_budget_ms=15000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -496,7 +494,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -505,8 +503,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     browser=browser,
                     virtual_time_budget_ms=8000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()
@@ -689,7 +686,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     response.set_data(html)
                 return response
 
-            server = make_server("127.0.0.1", 0, app, threaded=True)
+            server = make_quiet_server(app)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -698,8 +695,7 @@ class PhoneBrowserTests(unittest.TestCase):
                     browser=browser,
                     virtual_time_budget_ms=15000,
                 )
-                marker = re.search(r'data-test-result="([^"]+)"', result.stdout)
-                self.assertEqual(marker.group(1) if marker else "no result", "pass", result.stdout)
+                assert_browser_test_passed(self, result)
             finally:
                 server.shutdown()
                 thread.join()

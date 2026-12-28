@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import os
 import re
 import shutil
@@ -12,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+
+from werkzeug.serving import BaseWSGIServer, WSGIRequestHandler, make_server
 
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _SUPPORTED_BROWSERS_TEXT = "Google Chrome, Chromium, or Microsoft Edge"
@@ -54,6 +57,16 @@ class BrowserExecutionError(AssertionError):
 
 class BrowserTimeoutError(BrowserExecutionError):
     pass
+
+
+class _QuietRequestHandler(WSGIRequestHandler):
+    # Silences access lines only; server errors and tracebacks use other log methods.
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        pass
+
+
+def make_quiet_server(app: Any) -> BaseWSGIServer:
+    return make_server("127.0.0.1", 0, app, threaded=True, request_handler=_QuietRequestHandler)
 
 
 def _is_truthy(value: str | None) -> bool:
@@ -238,6 +251,19 @@ def _describe_data_test_result(stdout: str) -> str:
     if "data-test-result" in stdout:
         return "found (unparsed attribute)"
     return "not found"
+
+
+def assert_browser_test_passed(test_case: unittest.TestCase, result: BrowserDumpResult) -> None:
+    # Fail with the reported value only: unittest's container assertions would print the whole DOM.
+    match = _DATA_TEST_RESULT_RE.search(result.stdout)
+    if match is None:
+        test_case.fail(
+            "Browser test set no data-test-result marker. "
+            f"Output: {_bound_snippet(result.stdout)}"
+        )
+    reported = html.unescape(match.group(1))
+    if reported != "pass":
+        test_case.fail(f"Browser test reported: {reported}")
 
 
 def _close_pipes(proc: Any) -> None:

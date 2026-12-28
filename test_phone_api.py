@@ -173,7 +173,8 @@ class PhoneApiTests(unittest.TestCase):
 
             # The phone UI's JS logic now lives in a versioned static asset
             # rather than being embedded in the /phone HTML response.
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn(
                 "const leaderboardSection = document.getElementById('leaderboardSection');", js
             )
@@ -214,13 +215,15 @@ class PhoneApiTests(unittest.TestCase):
             self.assertIn("id='awayPlayersHeading'>Away Players (tap to mark present)</h3>", html)
             self.assertIn("id='awayPlayersPanel' class='players'", html)
 
-            css = client.get("/static/css/phone.css").get_data(as_text=True)
+            with client.get("/static/css/phone.css") as static_response:
+                css = static_response.get_data(as_text=True)
             self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", css)
             self.assertIn("@media (min-width: 560px)", css)
             self.assertIn("grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));", css)
             self.assertNotIn("presence-collapsed", css)
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn(
                 "presentHeading.textContent = "
                 "`Present Players (${presentNames.length}) - tap to assign`",
@@ -251,7 +254,8 @@ class PhoneApiTests(unittest.TestCase):
             response = client.get("/phone")
             self.assertEqual(response.status_code, 200)
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn(
                 "state.selected.red_defense || placeholder, "
                 "state.selected.red_offense || placeholder",
@@ -279,7 +283,8 @@ class PhoneApiTests(unittest.TestCase):
             response = client.get("/phone")
             self.assertEqual(response.status_code, 200)
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn("Loading player profile...", js)
             self.assertIn(
                 "/api/player/${encodeURIComponent(playerKey)}/profile?"
@@ -314,7 +319,8 @@ class PhoneApiTests(unittest.TestCase):
             response = client.get("/phone")
             self.assertEqual(response.status_code, 200)
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             categories = [
                 "expected_blowout",
                 "expected_close_win",
@@ -1135,7 +1141,8 @@ class PhoneApiTests(unittest.TestCase):
             self.assertIn("const AUTH_MODE = 'hybrid';", html)
             self.assertIn("id='clerkSignIn'", html)
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn("async function refreshManagedIdentity", js)
             self.assertIn("if (AUTH_MODE === 'clerk' || AUTH_MODE === 'hybrid')", js)
             self.assertIn("Clerk.addListener(async ({ session }) => {", js)
@@ -1184,7 +1191,8 @@ class PhoneApiTests(unittest.TestCase):
                 "id='adminNavBtn' class='btn small' type='button' style='display:none;", html
             )
 
-            js = client.get("/static/js/phone.js").get_data(as_text=True)
+            with client.get("/static/js/phone.js") as static_response:
+                js = static_response.get_data(as_text=True)
             self.assertIn("window.__internal_ClerkUICtor", js)
             self.assertIn("headers.set('Authorization', `Bearer ${managedToken}`);", js)
             self.assertIn(
@@ -1209,7 +1217,8 @@ class PhoneApiTests(unittest.TestCase):
             self.assertIn(f"https://{frontend_domain}/npm/@clerk/ui@1", login_html)
             self.assertIn("/static/js/login.js?v=", login_html)
 
-            login_js = client.get("/static/js/login.js").get_data(as_text=True)
+            with client.get("/static/js/login.js") as static_response:
+                login_js = static_response.get_data(as_text=True)
             self.assertIn("Clerk.mountSignIn", login_js)
             self.assertIn("window.location.replace(LOGIN_NEXT)", login_js)
             self.assertIn("fallbackRedirectUrl: LOGIN_NEXT", login_js)

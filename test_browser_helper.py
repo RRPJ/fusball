@@ -9,8 +9,10 @@ from tempfile import TemporaryDirectory
 
 from tests.browser_helper import (
     BrowserConfigurationError,
+    BrowserDumpResult,
     BrowserExecutionError,
     BrowserTimeoutError,
+    assert_browser_test_passed,
     find_browser,
     is_browser_required,
     require_browser,
@@ -74,6 +76,44 @@ class BrowserRequirementPolicyTests(unittest.TestCase):
                         is_executable=lambda _path: False,
                         platform="linux",
                     )
+
+
+def _dump(stdout: str) -> BrowserDumpResult:
+    return BrowserDumpResult(
+        browser="/usr/bin/chromium",
+        url="http://127.0.0.1:8123/phone",
+        returncode=0,
+        stdout=stdout,
+        stderr="",
+    )
+
+
+class BrowserAssertionReportingTests(unittest.TestCase):
+    def test_failing_marker_is_reported_without_the_dom(self) -> None:
+        dom = (
+            '<body data-test-result="fail: missing &quot;#score&quot;">'
+            "<main>UNIQUE_DOM_CONTENT</main></body>"
+        )
+
+        with self.assertRaises(AssertionError) as ctx:
+            assert_browser_test_passed(self, _dump(dom))
+
+        message = str(ctx.exception)
+        self.assertIn('fail: missing "#score"', message)
+        self.assertNotIn("UNIQUE_DOM_CONTENT", message)
+
+    def test_missing_marker_is_reported_with_a_bounded_snippet(self) -> None:
+        dom = "<body><main>DOM_START" + "x" * 25_000 + "DOM_END</main></body>"
+
+        with self.assertRaises(AssertionError) as ctx:
+            assert_browser_test_passed(self, _dump(dom))
+
+        message = str(ctx.exception)
+        self.assertIn("data-test-result", message)
+        self.assertIn("DOM_START", message)
+        self.assertIn("truncated", message)
+        self.assertNotIn("DOM_END", message)
+        self.assertLess(len(message), 1000)
 
 
 class BrowserDiscoveryTests(unittest.TestCase):
