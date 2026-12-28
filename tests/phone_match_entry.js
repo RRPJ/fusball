@@ -4,9 +4,24 @@ const originalFetch = window.fetch;
 const submitted = [];
 let failuresRemaining = browserTestMode === 'doubles' ? 2 : 0;
 let offline = false;
+let presenceFails = false;
+let heldPresence = null;
 window.fetch = async (url, options = {}) => {
   if (offline && url === '/api/health') {
     return new Response('{}', { status: 503 });
+  }
+  if (String(url).startsWith('/api/presence?')) {
+    if (presenceFails) {
+      return new Response('{}', { status: 500 });
+    }
+    if (heldPresence) {
+      const released = heldPresence;
+      heldPresence = null;
+      await released;
+      return new Response(JSON.stringify({ items: ['Alice'], match_counts: { Alice: 99 } }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
   }
   if (url === '/api/matches' && options.method === 'POST') {
     submitted.push({ body: JSON.parse(options.body), key: options.headers.get('Idempotency-Key') });
@@ -108,6 +123,19 @@ window.addEventListener('load', async () => {
       const picked = [byId('valRedOff').textContent, byId('valBlueOff').textContent].sort();
       assert(picked.join() === 'Carol,Dave', `random must pick the players who sat out, got ${picked}`);
     }
+    presenceFails = true;
+    byId('stepBtn2').click();
+    await waitFor(() => todayCount('Alice') === undefined, 'stale count shown after failed refresh');
+    assert(presentPlayer('Alice'), 'failed refresh must keep present players');
+    presenceFails = false;
+    let releaseHeldPresence;
+    heldPresence = new Promise(resolve => { releaseHeldPresence = resolve; });
+    byId('stepBtn2').click();
+    byId('stepBtn2').click();
+    await waitFor(() => todayCount('Alice') === expectedCounts.alice, 'count did not recover');
+    releaseHeldPresence();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert(todayCount('Alice') === expectedCounts.alice, 'older presence response overwrote newer counts');
     byId('stepBtn1').click();
     const aliceRow = [...byId('leaderboardBody').querySelectorAll('tr')]
       .find(row => row.textContent.includes('Alice'));

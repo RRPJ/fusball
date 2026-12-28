@@ -131,8 +131,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return error_response
         assert store is not None
         present = sorted(store.list_active_presence(), key=capwords)
-        active = [capwords(name) for name in present]
-        result: dict[str, object] = {"count": len(active), "items": active}
+        names = [capwords(name) for name in present]
+        result: dict[str, object] = {"count": len(names), "items": names}
         if day_start is not None:
             counts = store.query_match_counts(day_start)
             result["match_counts"] = {capwords(name): counts.get(name, 0) for name in present}

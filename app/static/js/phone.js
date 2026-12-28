@@ -50,7 +50,8 @@
       offlineReason: '',
       players: [],
       activePlayers: [],
-      matchCounts: {},
+      matchCounts: null,
+      presenceRequestVersion: 0,
       adminTab: 'matches',
       adminMatches: [],
       adminPlayers: [],
@@ -939,6 +940,11 @@
         }
       }
 
+      // Counts fetched for an earlier day must not be shown as today's.
+      const counts = state.matchCounts && state.matchCounts.dayStart === localDayStart()
+        ? state.matchCounts.byPlayer
+        : null;
+
       for (const name of presentNames) {
         const row = document.createElement('div');
         row.className = 'player-item present-row';
@@ -948,10 +954,13 @@
         const nameLabel = document.createElement('span');
         nameLabel.className = 'player-name';
         nameLabel.textContent = name;
-        const countLabel = document.createElement('span');
-        countLabel.className = 'today-count';
-        countLabel.textContent = `${state.matchCounts[name.toLowerCase()] || 0} today`;
-        assignBtn.append(nameLabel, ' ', countLabel);
+        assignBtn.appendChild(nameLabel);
+        if (counts) {
+          const countLabel = document.createElement('span');
+          countLabel.className = 'today-count';
+          countLabel.textContent = `${counts[name.toLowerCase()] || 0} today`;
+          assignBtn.append(' ', countLabel);
+        }
         assignBtn.addEventListener('click', () => assignPlayer(name));
 
         const demoteBtn = document.createElement('button');
@@ -1147,18 +1156,36 @@
       if (state.offline) {
         return;
       }
-      const response = await apiFetch(`/api/presence?day_start=${encodeURIComponent(localDayStart())}`, {
-        trackKey: 'presence',
-        trackLabel: 'active players',
-      });
-      if (!response.ok) {
-        throw new Error('Could not load active players.');
+      const requestVersion = ++state.presenceRequestVersion;
+      const dayStart = localDayStart();
+      let payload;
+      try {
+        const response = await apiFetch(`/api/presence?day_start=${encodeURIComponent(dayStart)}`, {
+          trackKey: 'presence',
+          trackLabel: 'active players',
+        });
+        if (!response.ok) {
+          throw new Error('Could not load active players.');
+        }
+        payload = await response.json();
+      } catch (error) {
+        if (requestVersion !== state.presenceRequestVersion) {
+          return;
+        }
+        state.matchCounts = null;
+        renderPlayerButtons();
+        throw error;
       }
-      const payload = await response.json();
+      if (requestVersion !== state.presenceRequestVersion) {
+        return;
+      }
       state.activePlayers = (payload.items || []).map((name) => name.toLowerCase());
-      state.matchCounts = Object.fromEntries(
-        Object.entries(payload.match_counts || {}).map(([name, count]) => [name.toLowerCase(), count]),
-      );
+      state.matchCounts = {
+        dayStart,
+        byPlayer: Object.fromEntries(
+          Object.entries(payload.match_counts || {}).map(([name, count]) => [name.toLowerCase(), count]),
+        ),
+      };
       renderPlayerButtons();
     }
 
