@@ -8,7 +8,11 @@ from tempfile import TemporaryDirectory
 
 import trueskill
 
-from tests.browser_helper import require_browser, run_headless_dom_dump
+from tests.browser_helper import (
+    assert_browser_test_passed,
+    require_browser,
+    run_headless_dom_dump,
+)
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "app"))
@@ -79,7 +83,7 @@ class PublicLeaderboardTests(unittest.TestCase):
                         window_size="1400,1000",
                         virtual_time_budget_ms=5000,
                     )
-                    self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
+                    assert_browser_test_passed(self, result)
 
     def test_colliding_display_names_keep_separate_identifiers(self) -> None:
         class Store:
@@ -130,7 +134,7 @@ class PublicLeaderboardTests(unittest.TestCase):
             browser=browser,
             virtual_time_budget_ms=5000,
         )
-        self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
+        assert_browser_test_passed(self, result)
 
     def test_browser_form_sorting_tiebreakers_display_and_legacy_snapshot(self) -> None:
         import json
@@ -346,4 +350,4 @@ class PublicLeaderboardTests(unittest.TestCase):
                 browser=browser,
                 virtual_time_budget_ms=5000,
             )
-        self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
+        assert_browser_test_passed(self, result)

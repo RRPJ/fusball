@@ -11,7 +11,11 @@ from unittest.mock import patch
 import trueskill
 from werkzeug.security import generate_password_hash
 
-from tests.browser_helper import require_browser, run_headless_dom_dump
+from tests.browser_helper import (
+    assert_browser_test_passed,
+    require_browser,
+    run_headless_dom_dump,
+)
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
@@ -931,7 +935,7 @@ class StatsBrowserRegressionTests(unittest.TestCase):
                         window_size="1400,1000",
                         virtual_time_budget_ms=6000,
                     )
-                    self.assertIn('data-test-result="pass"', result.stdout, result.stdout)
+                    assert_browser_test_passed(self, result)
 
     def test_public_js_profile_deep_links_to_stats(self) -> None:
         js_text = (ROOT / "app" / "static" / "js" / "public.js").read_text(encoding="utf-8")
