@@ -30,10 +30,10 @@ window.addEventListener('load', async () => {
     // Pick Target into a lineup slot before deleting to verify Undo cannot resurrect them
     byId('stepBtn2').click();
     await waitFor(
-      () => Array.from(byId('presentPlayersPanel').querySelectorAll('button')).some((b) => b.textContent.trim() === 'Target'),
+      () => Array.from(byId('presentPlayersPanel').querySelectorAll('.player-name')).some((b) => b.textContent.trim() === 'Target'),
       'Target missing from present players before deletion',
     );
-    Array.from(byId('presentPlayersPanel').querySelectorAll('button'))
+    Array.from(byId('presentPlayersPanel').querySelectorAll('.player-name'))
       .find((b) => b.textContent.trim() === 'Target')
       .click();
     assert(byId('valRedOff').textContent.trim() === 'Target', 'Target was not assigned to Red Offense');

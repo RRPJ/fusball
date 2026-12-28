@@ -181,7 +181,16 @@
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .player-item .btn.present-player { border-color: rgba(42, 166, 117, 0.45); }
+    .player-item .btn.present-player {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 2px;
+      border-color: rgba(42, 166, 117, 0.45);
+    }
+    .present-player .player-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .present-player .today-count { color: var(--muted); font-size: 0.72rem; }
     .player-item .btn.away-player { opacity: 0.72; }
     .player-item .btn.demote {
       width: 38px;

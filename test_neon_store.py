@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -140,6 +141,25 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
                     cur.fetchall(),
                     [("submit", "user_operator", "request-1")],
                 )
+
+    def test_match_counts_skip_voided_matches_and_earlier_days(self) -> None:
+        store = NeonWriteStore(self.database_url)
+        submitted = store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+        earlier = datetime.now(timezone.utc) - timedelta(hours=1)
+        later = datetime.now(timezone.utc) + timedelta(hours=1)
+
+        self.assertEqual(store.query_match_counts(earlier), {"alice": 1, "bob": 1})
+        self.assertEqual(store.query_match_counts(later), {})
+
+        store.change_match_status(
+            submitted["match_id"], "voided", "user_admin", "Incorrect result", "void-counts"
+        )
+        self.assertEqual(store.query_match_counts(earlier), {})
+
+        store.change_match_status(
+            submitted["match_id"], "active", "user_admin", "Correction reversed", "restore-counts"
+        )
+        self.assertEqual(store.query_match_counts(earlier), {"alice": 1, "bob": 1})
 
     def test_void_restore_replays_ratings_and_refuses_drift(self) -> None:
         store = NeonWriteStore(self.database_url)

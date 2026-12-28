@@ -14,6 +14,7 @@ from services.phone_validation import (
     lineup_from_active_players,
     match_signature,
     normalize_player_name,
+    parse_day_start,
     remember_match_signature,
     validate_auto_payload,
     validate_match_payload,
@@ -90,6 +91,11 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         if mode not in {"singles", "doubles"}:
             return jsonify({"error": "mode must be 'singles' or 'doubles'"}), 400
 
+        try:
+            day_start = parse_day_start(payload.get("day_start"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
             return error_response
@@ -98,7 +104,9 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         known_players = set(store.list_player_keys())
         eligible = set(store.list_active_presence()).intersection(known_players)
         try:
-            selected = lineup_from_active_players(eligible, mode)
+            selected = lineup_from_active_players(
+                eligible, mode, store.query_match_counts(day_start)
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 

@@ -36,6 +36,7 @@ from services.domain_models import (
 from services.elo import replay_elo_from_records
 from services.match_history import (
     append_match_history,
+    match_counts_since,
     query_player_profile_from_records,
     query_player_stats_from_records,
     query_rating_snapshots_from_records,
@@ -318,6 +319,9 @@ class ShelveWriteStore(BaseWriteStore):
             with shelve.open(str(self.db_dir / "playerdb")) as players:
                 return dict(players.items())
         return replay_scope_ratings(self.db_dir, scope)
+
+    def query_match_counts(self, since: datetime) -> dict[str, int]:
+        return match_counts_since(self._all_history_records().values(), since)
 
     def query_h2h(self, p1: str, p2: str) -> dict:
         return shelve_query_h2h(self.db_dir, p1, p2)
@@ -1105,6 +1109,21 @@ class NeonWriteStore(BaseWriteStore):
 
     def _records_for_scope(self, scope: str) -> list[MatchRecord]:
         return records_in_scope(self._history_records(), scope)
+
+    def query_match_counts(self, since: datetime) -> dict[str, int]:
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, status, version, submitted_by, idempotency_key,
+                           record_payload
+                    FROM match_history
+                    WHERE status = 'active' AND ts >= %s
+                    """,
+                    (since,),
+                )
+                records = self._decode_history_rows(cur.fetchall())
+        return match_counts_since(records, since)
 
     def query_h2h(self, p1: str, p2: str) -> dict:
         p1, p2 = p1.lower(), p2.lower()

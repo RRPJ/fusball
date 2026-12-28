@@ -84,7 +84,11 @@ still enforces the caller's write permission.
 ### Lineup Helpers
 
 - Random lineup mode must be `singles` or `doubles`.
+- Random lineup requires `day_start`, the phone's local midnight as an ISO 8601
+  time with a UTC offset.
 - Random selection uses only players who are both known and currently active.
+- Random selection favours the players with the fewest non-voided matches since
+  `day_start`; ties and positions are random.
 - Auto lineup is doubles-only.
 - Auto lineup requires all four named slots and four unique existing players.
 
