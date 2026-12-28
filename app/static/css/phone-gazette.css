@@ -84,6 +84,8 @@ body.phone-page {
 .phone-page .btn.score.red-team.active { background: #923d35; color: #fff; }
 .phone-page .btn.score.blue-team.active { background: #315a82; color: #fff; }
 .phone-page .slot { flex: 1 1 145px; }
+.phone-page .lineup-actions { display: grid; gap: 8px; margin-bottom: 10px; }
+.phone-page .lineup-actions .row .btn { flex: 1 1 0; }
 .phone-page .player-item.present-row { grid-template-columns: minmax(0, 1fr) 44px; }
 .phone-page .player-item .btn.demote { width: 44px; color: #853b31; }
 .phone-page .btn.sort { min-height: 44px; }

@@ -77,10 +77,11 @@ window.addEventListener('load', async () => {
       ['Alice', 'Bob', 'Carol', 'Dave'].forEach(selectPlayer);
       assert(byId('valRedDef').textContent === 'Alice' && byId('valRedOff').textContent === 'Bob', 'red positions');
       assert(byId('valBlueDef').textContent === 'Carol' && byId('valBlueOff').textContent === 'Dave', 'blue positions');
-      byId('swapRedBtn').click();
-      assert(byId('valRedDef').textContent === 'Bob', 'swap positions');
-      byId('undoBtn').click();
-      assert(byId('valRedDef').textContent === 'Alice', 'undo swap');
+      byId('slotRedDef').click();
+      byId('slotRedOff').click();
+      assert(byId('valRedDef').textContent === 'Bob' && byId('valRedOff').textContent === 'Alice', 'swap positions');
+      byId('slotRedDef').click();
+      byId('slotRedOff').click();
       byId('clearBtn').click();
       assert(byId('nextBtn').disabled, 'clear lineup should block progress');
       ['Alice', 'Bob', 'Carol', 'Dave'].forEach(selectPlayer);
@@ -106,6 +107,7 @@ window.addEventListener('load', async () => {
         await waitFor(() => byId('statusText').textContent === message, `missing ${message}`);
         assert(byId('statusText').getClientRects().length > 0, 'submission error is not visible');
         assert(!byId('submitBtn').disabled, 'retry unavailable');
+        assert(byId('reviewText').textContent === review, 'a failed submit must keep lineup and score');
       }
     }
     byId('submitBtn').click();
@@ -118,10 +120,9 @@ window.addEventListener('load', async () => {
     await waitFor(() => todayCount('Alice') === expectedCounts.alice, 'count did not update after submit');
     assert(todayCount('Carol') === expectedCounts.carol, 'wrong count for Carol');
     if (browserTestMode === 'singles') {
-      byId('randomBtn').click();
-      await waitFor(() => byId('statusText').textContent.includes('Random lineup assigned'), 'random lineup failed');
-      const picked = [byId('valRedOff').textContent, byId('valBlueOff').textContent].sort();
-      assert(picked.join() === 'Carol,Dave', `random must pick the players who sat out, got ${picked}`);
+      // The suggestion counts the match just submitted, so it picks the two who sat out.
+      const picked = () => [byId('valRedOff').textContent, byId('valBlueOff').textContent].sort().join();
+      await waitFor(() => picked() === 'Carol,Dave', `no suggestion of the players who sat out: ${picked()}`);
     }
     presenceFails = true;
     byId('stepBtn2').click();

@@ -62,7 +62,7 @@
       currentQuipText: null,
       currentQuipCategory: null,
       lastQuipIndexByCategory: {},
-      selectionHistory: [],
+      lineupVersion: 0,
       selected: {
         red_offense: null,
         red_defense: null,
@@ -291,7 +291,7 @@
       if (presenceMeta.lastSuccessAt) {
         detail.textContent = `Presence updated ${formatAge(presenceMeta.lastSuccessAt)}. Writes are available.`;
       } else if (state.lastOnlineAt) {
-        detail.textContent = `Connection healthy since ${formatAge(state.lastOnlineAt)}. Waiting for active-player data.`;
+        detail.textContent = `Connection healthy since ${formatAge(state.lastOnlineAt)}. Waiting for present-player data.`;
       } else {
         detail.textContent = 'Connection healthy. Waiting for live data.';
       }
@@ -810,6 +810,7 @@
         return;
       }
       state.mode = mode;
+      state.lineupVersion += 1;
       document.getElementById('modeSingles').classList.toggle('active', mode === 'singles');
       document.getElementById('modeDoubles').classList.toggle('active', mode === 'doubles');
       slotToElement.red_defense.style.opacity = mode === 'doubles' ? '1' : '0.6';
@@ -817,23 +818,25 @@
       if (mode === 'singles') {
         state.selected.red_defense = null;
         state.selected.blue_defense = null;
-        if (state.activeSlot === 'red_defense' || state.activeSlot === 'blue_defense') {
-          setActiveSlot('red_offense');
-        }
-      } else {
-        setActiveSlot('red_defense');
       }
-      document.getElementById('swapRedBtn').disabled = mode === 'singles';
-      document.getElementById('swapBlueBtn').disabled = mode === 'singles';
-      renderSlots();
-      updateSummary();
-      updateReview();
-      refreshOdds();
+      setActiveSlot(firstEmptySlot());
+      renderLineup();
       renderPresenceStatus();
     }
 
+    function lineupSlots() {
+      return state.mode === 'doubles'
+        ? ['red_defense', 'red_offense', 'blue_defense', 'blue_offense']
+        : ['red_offense', 'blue_offense'];
+    }
+
+    function firstEmptySlot() {
+      return lineupSlots().find((slot) => !state.selected[slot]) || null;
+    }
+
+    // The highlighted slot, if any. A filled lineup only gets one when the operator taps a slot.
     function setActiveSlot(slot) {
-      if (state.mode === 'singles' && (slot === 'red_defense' || slot === 'blue_defense')) {
+      if (slot && !lineupSlots().includes(slot)) {
         return;
       }
       state.activeSlot = slot;
@@ -842,10 +845,24 @@
       }
     }
 
+    function tapSlot(slot) {
+      state.lineupVersion += 1;
+      const held = state.activeSlot;
+      if (held === slot) {
+        setActiveSlot(null);
+        return;
+      }
+      if (held && state.selected[held] && state.selected[slot]) {
+        [state.selected[held], state.selected[slot]] = [state.selected[slot], state.selected[held]];
+        setActiveSlot(null);
+        renderLineup();
+        return;
+      }
+      setActiveSlot(slot);
+    }
+
     function nextEmptySlot() {
-      const order = state.mode === 'doubles'
-        ? ['red_defense', 'red_offense', 'blue_defense', 'blue_offense']
-        : ['red_offense', 'blue_offense'];
+      const order = lineupSlots();
       const cur = order.indexOf(state.activeSlot);
       for (let i = cur + 1; i < order.length; i++) {
         if (!state.selected[order[i]]) return order[i];
@@ -858,56 +875,25 @@
 
     function assignPlayer(playerName) {
       if (!state.activePlayers.includes(playerName.toLowerCase())) {
-        setStatus(playerName + ' is not marked active.', 'bad');
+        setStatus(playerName + ' is not marked present.', 'bad');
         return;
       }
-      state.selectionHistory.push(JSON.stringify(state.selected));
+      if (!state.activeSlot) {
+        setStatus('Tap a slot first, then a player.', 'bad');
+        return;
+      }
+      state.lineupVersion += 1;
       for (const slot of slots) {
         if (state.selected[slot] === playerName) {
           state.selected[slot] = null;
         }
       }
       state.selected[state.activeSlot] = playerName;
-      renderSlots();
-      updateSummary();
-      updateReview();
-      const next = nextEmptySlot();
-      if (next) setActiveSlot(next);
-      refreshOdds();
+      setActiveSlot(nextEmptySlot());
+      renderLineup();
     }
 
-    function undoLastPick() {
-      const previous = state.selectionHistory.pop();
-      if (!previous) {
-        return;
-      }
-      state.selected = JSON.parse(previous);
-      renderSlots();
-      updateSummary();
-      updateReview();
-      refreshOdds();
-    }
-
-    function swapSides() {
-      const next = {
-        red_offense: state.selected.blue_offense,
-        red_defense: state.selected.blue_defense,
-        blue_offense: state.selected.red_offense,
-        blue_defense: state.selected.red_defense,
-      };
-      state.selectionHistory.push(JSON.stringify(state.selected));
-      state.selected = next;
-      renderSlots();
-      updateSummary();
-      updateReview();
-      refreshOdds();
-    }
-
-    function swapTeam(team) {
-      state.selectionHistory.push(JSON.stringify(state.selected));
-      const tmp = state.selected[`${team}_offense`];
-      state.selected[`${team}_offense`] = state.selected[`${team}_defense`];
-      state.selected[`${team}_defense`] = tmp;
+    function renderLineup() {
       renderSlots();
       updateSummary();
       updateReview();
@@ -919,6 +905,9 @@
       slotToValue.red_defense.textContent = state.selected.red_defense || (state.mode === 'doubles' ? 'Tap a player' : 'Optional in singles');
       slotToValue.blue_offense.textContent = state.selected.blue_offense || 'Tap a player';
       slotToValue.blue_defense.textContent = state.selected.blue_defense || (state.mode === 'doubles' ? 'Tap a player' : 'Optional in singles');
+      const balanceBtn = document.getElementById('balanceBtn');
+      balanceBtn.hidden = state.mode !== 'doubles';
+      balanceBtn.disabled = slots.some((slot) => !state.selected[slot]);
     }
 
     function renderPlayerButtons() {
@@ -1004,9 +993,9 @@
       const node = document.getElementById('presenceStatus');
       const required = state.mode === 'doubles' ? 4 : 2;
       const meta = ensureRequestMeta('presence');
-      let text = `${state.activePlayers.length} active player(s). Need ${required} for ${state.mode}.`;
+      let text = `${state.activePlayers.length} present player(s). Need ${required} for ${state.mode}.`;
       if (meta.inFlightAt) {
-        text += ` Refreshing active players (${formatElapsed(meta.inFlightAt)}).`;
+        text += ` Refreshing present players (${formatElapsed(meta.inFlightAt)}).`;
       } else if (state.offline) {
         text += ' Presence updates are unavailable while offline.';
       } else if (meta.lastSuccessAt) {
@@ -1014,8 +1003,9 @@
       }
       node.textContent = text;
       node.className = 'status' + (state.activePlayers.length >= required ? ' ok' : '');
-      document.getElementById('randomBtn').disabled = state.activePlayers.length < required;
-      document.getElementById('autoBtn').disabled = state.mode !== 'doubles';
+      const tooFewPresent = state.activePlayers.length < required;
+      document.getElementById('suggestBtn').disabled = tooFewPresent;
+      document.getElementById('randomBtn').disabled = tooFewPresent;
     }
 
     function renderOddsStatus() {
@@ -1120,24 +1110,36 @@
       return { team1, team2, score1: state.score1, score2: state.score2 };
     }
 
-    function clearSelection() {
+    function emptyLineup() {
+      state.lineupVersion += 1;
       state.selected = {
         red_offense: null,
         red_defense: null,
         blue_offense: null,
         blue_defense: null,
       };
-      state.selectionHistory = [];
+      setActiveSlot(firstEmptySlot());
+      renderLineup();
+    }
+
+    function clearSelection() {
+      emptyLineup();
+      setStatus('Cleared lineup.');
+    }
+
+    function resetScore() {
       state.score1 = null;
       state.score2 = null;
-      setActiveSlot(state.mode === 'doubles' ? 'red_defense' : 'red_offense');
-      renderSlots();
       renderScoreButtons();
-      setStatus('Cleared form.');
       updateSummary();
       updateReview();
-      refreshOdds();
       updateScoreHint();
+    }
+
+    // The only automatic suggestion. Failing leaves the slots empty without disturbing the submit.
+    function suggestNextLineup() {
+      emptyLineup();
+      requestLineup('suggest', suggestionRequest(), { skipAutoOffline: true }).catch(() => {});
     }
 
     function displayNameForKey(playerName) {
@@ -1162,10 +1164,10 @@
       try {
         const response = await apiFetch(`/api/presence?day_start=${encodeURIComponent(dayStart)}`, {
           trackKey: 'presence',
-          trackLabel: 'active players',
+          trackLabel: 'present players',
         });
         if (!response.ok) {
-          throw new Error('Could not load active players.');
+          throw new Error('Could not load present players.');
         }
         payload = await response.json();
       } catch (error) {
@@ -1203,17 +1205,17 @@
       const response = await apiFetch('/api/presence', {
         method: 'POST',
         trackKey: 'presence',
-        trackLabel: 'active players',
+        trackLabel: 'present players',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: key, active: nextActive }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setStatus(payload.error || 'Could not update active players.', 'bad');
+        setStatus(payload.error || 'Could not update present players.', 'bad');
         return;
       }
       await refreshPresence();
-      setStatus(`${payload.name} marked ${payload.active ? 'active' : 'away'}.`, 'ok');
+      setStatus(`${payload.name} marked ${payload.active ? 'present' : 'away'}.`, 'ok');
     }
 
     function selectedKeysPayload() {
@@ -1226,61 +1228,67 @@
     }
 
     function applySelectedFromApi(selected) {
-      state.selectionHistory.push(JSON.stringify(state.selected));
       state.selected = {
         red_offense: selected.red_offense ? displayNameForKey(selected.red_offense) : null,
         red_defense: selected.red_defense ? displayNameForKey(selected.red_defense) : null,
         blue_offense: selected.blue_offense ? displayNameForKey(selected.blue_offense) : null,
         blue_defense: selected.blue_defense ? displayNameForKey(selected.blue_defense) : null,
       };
-      renderSlots();
-      updateSummary();
-      updateReview();
-      refreshOdds();
+      setActiveSlot(firstEmptySlot());
+      renderLineup();
     }
 
-    async function randomizeLineup() {
+    // Applies a server-built lineup, unless the operator has touched the lineup since asking for it.
+    async function requestLineup(kind, body, options = {}) {
+      const version = ++state.lineupVersion;
+      const response = await apiFetch(`/api/lineup/${kind}`, {
+        ...options,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (version !== state.lineupVersion) {
+        return null;
+      }
+      if (response.ok) {
+        applySelectedFromApi(payload.selected || {});
+      }
+      return { ok: response.ok, error: payload.error };
+    }
+
+    async function lineupFromButton(kind, body, success, failure) {
       if (state.offline) {
         setStatus('API offline. Leaderboard cache only.', 'bad');
         return;
       }
-      const response = await apiFetch('/api/lineup/random', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: state.mode, day_start: localDayStart() }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setStatus(payload.error || 'Could not build random lineup.', 'bad');
+      const result = await requestLineup(kind, body);
+      if (!result) {
         return;
       }
-      applySelectedFromApi(payload.selected || {});
-      setStatus('Random lineup assigned from active players.', 'ok');
+      if (result.ok) {
+        setStatus(success, 'ok');
+      } else {
+        setStatus(result.error || failure, 'bad');
+      }
+    }
+
+    function suggestionRequest() {
+      return { mode: state.mode, day_start: localDayStart() };
+    }
+
+    async function suggestLineup() {
+      await lineupFromButton('suggest', suggestionRequest(), 'Suggested lineup assigned.', 'Could not suggest a lineup.');
       // Another phone may have submitted a match since the counts were shown.
       refreshPresenceInBackground();
     }
 
-    async function autoBalanceLineup() {
-      if (state.offline) {
-        setStatus('API offline. Leaderboard cache only.', 'bad');
-        return;
-      }
-      if (state.mode !== 'doubles') {
-        setStatus('Auto balance is available in doubles mode.', 'bad');
-        return;
-      }
-      const response = await apiFetch('/api/lineup/auto', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: state.mode, selected: selectedKeysPayload() }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setStatus(payload.error || 'Could not auto-balance lineup.', 'bad');
-        return;
-      }
-      applySelectedFromApi(payload.selected || {});
-      setStatus('Lineup auto-balanced for best match quality.', 'ok');
+    function randomizeLineup() {
+      return lineupFromButton('random', { mode: state.mode }, 'Random lineup assigned from present players.', 'Could not build random lineup.');
+    }
+
+    function balanceTeams() {
+      return lineupFromButton('auto', { mode: state.mode, selected: selectedKeysPayload() }, 'Teams balanced for best match quality.', 'Could not balance teams.');
     }
 
     function leaderboardPlayerKey(row) {
@@ -2167,6 +2175,7 @@
       }
 
       state.isSubmitting = true;
+      const lineupAtSubmit = state.lineupVersion;
       const submitBtn = document.getElementById('submitBtn');
       const originalSubmitLabel = submitBtn.textContent;
       submitBtn.disabled = true;
@@ -2193,6 +2202,10 @@
         }
 
         setStatus('Result submitted. Leaderboard refreshed.', 'ok');
+        resetScore();
+        if (state.lineupVersion === lineupAtSubmit) {
+          suggestNextLineup();
+        }
         await refreshLeaderboard();
         setStep(2);
       } finally {
@@ -2599,25 +2612,6 @@
             state.selected[slot] = null;
           }
         }
-        state.selectionHistory = state.selectionHistory
-          .map((snapshotJson) => {
-            try {
-              const snapshot = JSON.parse(snapshotJson);
-              if (!snapshot || typeof snapshot !== 'object') {
-                return null;
-              }
-              for (const slot of Object.keys(snapshot)) {
-                if (snapshot[slot] && String(snapshot[slot]).toLowerCase() === deletedKey) {
-                  snapshot[slot] = null;
-                }
-              }
-              return JSON.stringify(snapshot);
-            } catch {
-              return null;
-            }
-          })
-          .filter(Boolean);
-
         clearAdminDeletePreview();
         const count = Number(payload.deleted_match_count || 0);
         setAdminPlayersStatus(
@@ -2645,16 +2639,13 @@
 
     document.getElementById('modeSingles').addEventListener('click', () => setMode('singles'));
     document.getElementById('modeDoubles').addEventListener('click', () => setMode('doubles'));
-    document.getElementById('slotRedOff').addEventListener('click', () => setActiveSlot('red_offense'));
-    document.getElementById('slotRedDef').addEventListener('click', () => setActiveSlot('red_defense'));
-    document.getElementById('slotBlueOff').addEventListener('click', () => setActiveSlot('blue_offense'));
-    document.getElementById('slotBlueDef').addEventListener('click', () => setActiveSlot('blue_defense'));
-    document.getElementById('swapSidesBtn').addEventListener('click', swapSides);
-    document.getElementById('swapRedBtn').addEventListener('click', () => swapTeam('red'));
-    document.getElementById('swapBlueBtn').addEventListener('click', () => swapTeam('blue'));
+    document.getElementById('slotRedOff').addEventListener('click', () => tapSlot('red_offense'));
+    document.getElementById('slotRedDef').addEventListener('click', () => tapSlot('red_defense'));
+    document.getElementById('slotBlueOff').addEventListener('click', () => tapSlot('blue_offense'));
+    document.getElementById('slotBlueDef').addEventListener('click', () => tapSlot('blue_defense'));
+    document.getElementById('suggestBtn').addEventListener('click', () => suggestLineup().catch((e) => setStatus(e.message, 'bad')));
     document.getElementById('randomBtn').addEventListener('click', () => randomizeLineup().catch((e) => setStatus(e.message, 'bad')));
-    document.getElementById('autoBtn').addEventListener('click', () => autoBalanceLineup().catch((e) => setStatus(e.message, 'bad')));
-    document.getElementById('undoBtn').addEventListener('click', undoLastPick);
+    document.getElementById('balanceBtn').addEventListener('click', () => balanceTeams().catch((e) => setStatus(e.message, 'bad')));
     document.getElementById('clearBtn').addEventListener('click', clearSelection);
     document.getElementById('systemTrueSkillBtn').addEventListener('click', () => setLeaderboardSystem('trueskill'));
     document.getElementById('systemEloBtn').addEventListener('click', () => setLeaderboardSystem('elo'));
@@ -2854,7 +2845,6 @@
         return;
       }
       setMode('singles');
-      setActiveSlot('red_offense');
       seedInitialFreshness();
       startFreshnessTicker();
       renderScoreButtons();

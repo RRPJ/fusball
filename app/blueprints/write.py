@@ -20,6 +20,21 @@ from services.phone_validation import (
     validate_match_payload,
     validate_new_player_name,
 )
+from services.store_contracts import BaseWriteStore
+
+
+def balanced_slots(store: BaseWriteStore, selected: dict[str, str]) -> dict[str, str] | None:
+    """Rearrange four players into the most balanced slots, or None if one is unknown."""
+    lineup = best_balanced_lineup(
+        store.get_player_ratings(list(selected.values())),
+        defense_a=selected["red_defense"],
+        offense_a=selected["red_offense"],
+        offense_b=selected["blue_offense"],
+        defense_b=selected["blue_defense"],
+    )
+    if lineup is None:
+        return None
+    return dict(zip(("red_defense", "red_offense", "blue_offense", "blue_defense"), lineup))
 
 
 def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
@@ -77,8 +92,7 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         store.clear_presence()
         return jsonify({"ok": True, "count": 0})
 
-    @bp.post("/api/lineup/random")
-    def random_lineup() -> ResponseReturnValue:
+    def pick_lineup(suggest: bool) -> ResponseReturnValue:
         denied = ctx.require_write_access()
         if denied is not None:
             return denied
@@ -91,10 +105,12 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
         if mode not in {"singles", "doubles"}:
             return jsonify({"error": "mode must be 'singles' or 'doubles'"}), 400
 
-        try:
-            day_start = parse_day_start(payload.get("day_start"))
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+        day_start = None
+        if suggest:
+            try:
+                day_start = parse_day_start(payload.get("day_start"))
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
 
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
@@ -103,14 +119,28 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
 
         known_players = set(store.list_player_keys())
         eligible = set(store.list_active_presence()).intersection(known_players)
+        # Without match counts every player ties, which makes the draw uniform.
+        match_counts = store.query_match_counts(day_start) if day_start else {}
         try:
-            selected = lineup_from_active_players(
-                eligible, mode, store.query_match_counts(day_start)
-            )
+            selected = lineup_from_active_players(eligible, mode, match_counts)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+        if suggest and mode == "doubles":
+            balanced = balanced_slots(store, {slot: str(name) for slot, name in selected.items()})
+            if balanced is None:
+                return jsonify({"error": "all selected players must exist"}), 400
+            return jsonify({"ok": True, "mode": mode, "selected": balanced})
+
         return jsonify({"ok": True, "mode": mode, "selected": selected})
+
+    @bp.post("/api/lineup/suggest")
+    def suggest_lineup() -> ResponseReturnValue:
+        return pick_lineup(suggest=True)
+
+    @bp.post("/api/lineup/random")
+    def random_lineup() -> ResponseReturnValue:
+        return pick_lineup(suggest=False)
 
     @bp.post("/api/lineup/auto")
     def auto_lineup() -> ResponseReturnValue:
@@ -128,34 +158,11 @@ def create_write_blueprint(ctx: PhoneApiContext) -> Blueprint:
             return error_response
         assert store is not None
 
-        ratings = store.get_player_ratings(list(selected.values()))
-        missing = [name for name in selected.values() if name not in ratings]
-        if missing:
+        balanced = balanced_slots(store, selected)
+        if balanced is None:
             return jsonify({"error": "all selected players must exist"}), 400
 
-        lineup = best_balanced_lineup(
-            ratings,
-            defense_a=selected["red_defense"],
-            offense_a=selected["red_offense"],
-            offense_b=selected["blue_offense"],
-            defense_b=selected["blue_defense"],
-        )
-
-        if lineup is None:
-            return jsonify({"error": "could not compute balanced lineup"}), 400
-
-        return jsonify(
-            {
-                "ok": True,
-                "mode": "doubles",
-                "selected": {
-                    "red_defense": lineup[0],
-                    "red_offense": lineup[1],
-                    "blue_offense": lineup[2],
-                    "blue_defense": lineup[3],
-                },
-            }
-        )
+        return jsonify({"ok": True, "mode": "doubles", "selected": balanced})
 
     @bp.post("/api/players")
     def add_player() -> ResponseReturnValue:

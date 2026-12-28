@@ -74,7 +74,7 @@ def lineup_from_active_players(
 ) -> dict[str, str | None]:
     required_slots = required_slots_for_mode(mode)
     if len(active_players) < len(required_slots):
-        raise ValueError(f"need at least {len(required_slots)} active players for {mode}")
+        raise ValueError(f"need at least {len(required_slots)} present players for {mode}")
 
     # The stable sort keeps the shuffled order among players with equal counts.
     shuffled = random.sample(sorted(active_players), len(active_players))

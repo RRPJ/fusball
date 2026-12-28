@@ -274,7 +274,7 @@ Returns players currently marked active.
 - Shelve: an in-process set for the lifetime of the server/store instance.
 
 Optional query parameter `day_start` takes the same value as for
-[`POST /api/lineup/random`](#post-apilineuprandom). With it, the response also
+[`POST /api/lineup/suggest`](#post-apilineupsuggest). With it, the response also
 reports each present player's match count in the current play session, keyed by
 the names in `items`:
 
@@ -370,7 +370,7 @@ Locally it updates the process-local set. Success returns `200`.
 
 Clears all active presence for the selected store and returns `200`.
 
-### `POST /api/lineup/random`
+### `POST /api/lineup/suggest`
 
 Body:
 
@@ -386,10 +386,30 @@ The route picks from present known players, favouring those with the fewest
 matches in the current play session. A player's count is the number of
 non-voided matches, singles or doubles, they appear in since `day_start`. A
 player with a lower count is always picked before one with a higher count; ties
-at the cut-off and positions among the picked players are random.
+at the cut-off are random. In doubles the picked players are then arranged into
+the most balanced teams and positions.
+
+The response has the slot assignment in `selected`:
+
+```json
+{"ok": true, "mode": "singles", "selected": {"red_offense": "alice", "red_defense": null, "blue_offense": "bob", "blue_defense": null}}
+```
 
 Returns `400` when `day_start` is missing or invalid, or when too few players
 are present. This is a computation endpoint and does not persist a match.
+
+### `POST /api/lineup/random`
+
+Body:
+
+```json
+{"mode": "singles"}
+```
+
+Draws players, teams and positions uniformly at random from present known
+players, ignoring match counts and ratings. The response has the same shape as
+for suggest. Returns `400` for an invalid `mode` or when too few players are
+present. It does not persist a match.
 
 ### `POST /api/lineup/auto`
 
@@ -407,7 +427,8 @@ Body:
 }
 ```
 
-Requires four unique existing players and returns a balanced slot assignment.
+Requires four unique existing players and returns the most balanced slot
+assignment of those four. The phone's **Balance teams** button uses it.
 
 ### `POST /api/players`
 

@@ -45,8 +45,9 @@ token grants correction access.
 | --- | --- | --- |
 | `POST /api/presence` | write | Mark one existing player active/inactive |
 | `POST /api/presence/clear` | write | Clear active presence |
-| `POST /api/lineup/random` | write | Compute a lineup from active players |
-| `POST /api/lineup/auto` | write | Compute a balanced four-player lineup |
+| `POST /api/lineup/suggest` | write | Suggest a balanced lineup of the present players who have played least today |
+| `POST /api/lineup/random` | write | Draw a random lineup from present players |
+| `POST /api/lineup/auto` | write | Balance the teams of a chosen four |
 | `POST /api/players` | write | Create a player with default ratings/baseline |
 | `POST /api/matches` | write | Submit one finished singles/doubles match |
 | `GET /api/admin/matches` | admin | Read match lifecycle and audit events |
@@ -83,14 +84,25 @@ still enforces the caller's write permission.
 
 ### Lineup Helpers
 
-- Random lineup mode must be `singles` or `doubles`.
-- Random lineup requires `day_start`, the phone's local midnight as an ISO 8601
-  time with a UTC offset.
-- Random selection uses only players who are both known and currently active.
-- Random selection favours the players with the fewest non-voided matches since
-  `day_start`; ties and positions are random.
-- Auto lineup is doubles-only.
+- Suggest and random lineup modes must be `singles` or `doubles`.
+- Both use only players who are known and currently present.
+- Suggest requires `day_start`, the phone's local midnight as an ISO 8601 time
+  with a UTC offset.
+- Suggest favours the players with the fewest non-voided matches since
+  `day_start`; ties are random. In doubles it then balances teams and positions.
+- Random is a uniform draw of players, teams and positions.
+- Auto lineup (Balance teams) is doubles-only.
 - Auto lineup requires all four named slots and four unique existing players.
+
+### Phone Lineup Behaviour
+
+- A successful submit replaces the lineup with a suggested one. Nothing else
+  suggests a lineup by itself; opening the app, changing mode, and players
+  arriving or leaving never pick players.
+- A suggestion that fails leaves the slots empty and the submit stays
+  successful.
+- A lineup response that arrives after the operator has edited the lineup is
+  discarded.
 
 ### Player Creation
 
@@ -214,7 +226,7 @@ workflow; they are not distributed locks.
 - **Shelve:** presence is a set owned by the running store instance and is lost
   on restart.
 
-Random lineup always reads the current presence repository, so hosted requests
+The lineup helpers always read the current presence repository, so hosted requests
 see shared durable rows while local requests see only their process state.
 
 ## Match Lifecycle And Audit Guarantees
