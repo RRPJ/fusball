@@ -2474,6 +2474,9 @@ class C3AnalyticsApiTests(unittest.TestCase):
             self.assertEqual(by_name["Dave"]["rank"], "3-4")
             self.assertIsNone(by_name["Erin"]["rank"])
             self.assertGreater(by_name["Erin"]["level"], by_name["Carol"]["level"])
+            limited = client.get("/api/public/leaderboard?system=elo&limit=5").get_json()
+            self.assertEqual(limited["count"], 5)
+            self.assertEqual(sum(row["qualified"] for row in limited["items"]), 4)
 
     def test_elo_analytics_reports_all_time_qualification_in_bounded_views(self) -> None:
         with TemporaryDirectory() as tmpdir:
@@ -2481,14 +2484,29 @@ class C3AnalyticsApiTests(unittest.TestCase):
             with shelve.open(str(path / "playerdb")) as players:
                 for name in ("alice", "bob"):
                     players[name] = (trueskill.Rating(), trueskill.Rating())
-            store = ShelveWriteStore(path)
-            for _ in range(20):
-                store.submit_match(["alice"], ["bob"], 5, 3, source="test")
-            client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
-            data = client.get("/api/public/analytics?scope=this_week&system=elo").get_json()
-            self.assertTrue(data["player_breakdown"][0]["qualified"])
-            self.assertEqual(data["player_breakdown"][0]["match_count"], 20)
-            self.assertTrue(data["trajectories"]["players"][0]["qualified"])
+            now = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
+            week_start = (now.astimezone() - timedelta(days=now.astimezone().weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            for index in range(19):
+                timestamp = (week_start - timedelta(days=2, seconds=index)).astimezone(timezone.utc)
+                self._write_history_record(path, timestamp, ["alice"], ["bob"], ["alice"], 5, 3)
+            self._write_history_record(
+                path,
+                (week_start + timedelta(hours=1)).astimezone(timezone.utc),
+                ["alice"],
+                ["bob"],
+                ["alice"],
+                5,
+                3,
+            )
+            with patch("services.match_history._current_utc", return_value=now):
+                client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+                data = client.get("/api/public/analytics?scope=this_week&system=elo").get_json()
+                self.assertEqual(data["player_breakdown"][0]["games"], 1)
+                self.assertTrue(data["player_breakdown"][0]["qualified"])
+                self.assertEqual(data["player_breakdown"][0]["match_count"], 20)
+                self.assertTrue(data["trajectories"]["players"][0]["qualified"])
 
     def test_elo_profile_reports_current_all_time_qualification(self) -> None:
         with TemporaryDirectory() as tmpdir:
@@ -2496,13 +2514,17 @@ class C3AnalyticsApiTests(unittest.TestCase):
             with shelve.open(str(path / "playerdb")) as players:
                 for name in ("alice", "bob"):
                     players[name] = (trueskill.Rating(), trueskill.Rating())
-            store = ShelveWriteStore(path)
-            store.submit_match(["alice"], ["bob"], 5, 3, source="test")
-            client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
-            for endpoint in ("/api/player/alice/profile", "/api/public/player/alice/profile"):
-                profile = client.get(f"{endpoint}?system=elo&scope=this_week").get_json()
-                self.assertEqual(profile["match_count"], 1)
-                self.assertFalse(profile["qualified"])
+            now = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
+            self._write_history_record(
+                path, now - timedelta(days=30), ["alice"], ["bob"], ["alice"], 5, 3
+            )
+            with patch("services.match_history._current_utc", return_value=now):
+                client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+                for endpoint in ("/api/player/alice/profile", "/api/public/player/alice/profile"):
+                    profile = client.get(f"{endpoint}?system=elo&scope=this_week").get_json()
+                    self.assertEqual(profile["summary"]["games"], 0)
+                    self.assertEqual(profile["match_count"], 1)
+                    self.assertFalse(profile["qualified"])
 
     def test_elo_leaderboards_reject_bounded_scopes_but_stats_keep_them(self) -> None:
         with TemporaryDirectory() as tmpdir:

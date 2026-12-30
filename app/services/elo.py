@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Any, Mapping, NamedTuple, Sequence
 
 from services.domain_models import EloRating
@@ -20,6 +21,10 @@ class EloSnapshot(NamedTuple):
 class EloHistoryEntry(NamedTuple):
     record: Mapping[str, Any]
     snapshots: dict[str, EloSnapshot]
+
+
+def elo_match_counts(history: Sequence[EloHistoryEntry]) -> dict[str, int]:
+    return dict(Counter(name for entry in history for name in entry.snapshots))
 
 
 def default_elo_rating() -> EloRating:

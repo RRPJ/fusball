@@ -24,24 +24,19 @@ def load_leaderboard(
     validate_rating_system(system)
 
     if system == "elo":
-        elo_ratings = store.leaderboard_ratings(scope, system="elo")
+        elo_ratings, counts = store.elo_leaderboard_data(scope)
         if not elo_ratings:
             return []
 
-        stats = store.query_player_stats(scope="all", system="elo")
         ranked_elo = sorted(
             elo_ratings.items(),
             key=lambda kv: (-elo_total(kv[1]), kv[0]),
         )
         qualified = [
-            (name, rating)
-            for name, rating in ranked_elo
-            if stats[name]["games"] >= ELO_QUALIFYING_MATCHES
+            (name, rating) for name, rating in ranked_elo if counts[name] >= ELO_QUALIFYING_MATCHES
         ]
         provisional = [
-            (name, rating)
-            for name, rating in ranked_elo
-            if stats[name]["games"] < ELO_QUALIFYING_MATCHES
+            (name, rating) for name, rating in ranked_elo if counts[name] < ELO_QUALIFYING_MATCHES
         ]
         labels = rank_labels_for_levels(
             [(name, round(elo_total(elo_rating))) for name, elo_rating in qualified]
@@ -56,7 +51,7 @@ def load_leaderboard(
                     **({"player_id": name} if include_player_id else {}),
                     "rank": labels[name] if is_qualified else None,
                     "qualified": is_qualified,
-                    "match_count": stats[name]["games"],
+                    "match_count": counts[name],
                     "level": int(round(elo_total(elo_rating))),
                     "offense_level": int(round(elo_rating[0])),
                     "defense_level": int(round(elo_rating[1])),

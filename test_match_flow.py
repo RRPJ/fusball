@@ -879,8 +879,7 @@ class EloCalculationAndReplayTests(unittest.TestCase):
 
             store = ShelveWriteStore(tmp_path)
             # Symmetric doubles match: alice/bob win 5-3 over carol/dave.
-            # alice (off) and bob (def) gain identical delta -> tied rank "1-2".
-            # carol (off) and dave (def) lose identical delta -> tied rank "3-4".
+            # Teammates have identical totals but remain unranked after one match.
             # unplayed has zero active matches -> omitted from Elo leaderboard.
             store.submit_match(["alice", "bob"], ["carol", "dave"], 5, 3, source="test")
 

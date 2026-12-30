@@ -70,6 +70,10 @@ class PlayerRepository(ABC):
     ) -> dict[str, PlayerRating] | dict[str, EloRating]:
         raise NotImplementedError
 
+    @abstractmethod
+    def elo_leaderboard_data(self, scope: str) -> tuple[dict[str, EloRating], dict[str, int]]:
+        raise NotImplementedError
+
     def missing_players(self, names: Sequence[str]) -> list[str]:
         known = set(self.list_player_keys())
         return [name for name in names if name not in known]

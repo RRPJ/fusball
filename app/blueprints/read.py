@@ -13,7 +13,6 @@ from services.domain_models import (
     parse_match_mode,
     parse_rating_system,
 )
-from services.elo import ELO_QUALIFYING_MATCHES
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
@@ -268,11 +267,6 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
                     name, scope=scope, recent_limit=recent_limit, system=system
                 )
             )
-            if system == "elo":
-                stats = store.query_player_stats(scope="all", system="elo")
-                count = stats.get(name, {}).get("games", 0)
-                profile["match_count"] = count
-                profile["qualified"] = count >= ELO_QUALIFYING_MATCHES
             return jsonify(public_profile(profile) if public_request() else profile)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -305,18 +299,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         assert store is not None
 
         try:
-            analytics = store.query_analytics(scope=scope, system=system, mode=mode)
-            if system == "elo":
-                stats = store.query_player_stats(scope="all", system="elo")
-                trajectories = analytics.get("trajectories")
-                players = trajectories.get("players", []) if isinstance(trajectories, dict) else []
-                breakdown = analytics.get("player_breakdown")
-                if isinstance(breakdown, list) and isinstance(players, list):
-                    for row in [*breakdown, *players]:
-                        count = stats.get(row["player_id"], {}).get("games", 0)
-                        row["match_count"] = count
-                        row["qualified"] = count >= ELO_QUALIFYING_MATCHES
-            return jsonify(analytics)
+            return jsonify(store.query_analytics(scope=scope, system=system, mode=mode))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 

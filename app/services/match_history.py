@@ -21,7 +21,14 @@ from services.domain_models import (
     RatingSystem,
     validate_rating_system,
 )
-from services.elo import EloHistoryEntry, elo_total, replay_elo_from_records, replay_elo_history
+from services.elo import (
+    ELO_QUALIFYING_MATCHES,
+    EloHistoryEntry,
+    elo_match_counts,
+    elo_total,
+    replay_elo_from_records,
+    replay_elo_history,
+)
 from services.match_service import calculate_rating_update
 
 HISTORY_DB_NAME = "match_history"
@@ -307,10 +314,19 @@ def _record_match_key(record: Mapping[str, Any]) -> tuple[object, ...]:
     )
 
 
+def elo_leaderboard_from_records(
+    records: Sequence[MatchRecord], scope: str
+) -> tuple[dict[str, EloRating], dict[str, int]]:
+    ratings, history = replay_elo_history(records)
+    if scope != "all":
+        ratings = replay_elo_from_records(records_in_scope(records, scope))
+    return ratings, elo_match_counts(history)
+
+
 def _scoped_elo_entries(
     all_records: Sequence[Mapping[str, Any]],
     scoped_records: Sequence[Mapping[str, Any]],
-) -> tuple[dict[str, EloRating], list[EloHistoryEntry]]:
+) -> tuple[dict[str, EloRating], list[EloHistoryEntry], list[EloHistoryEntry]]:
     final_elo, all_history = replay_elo_history(all_records)
     active_scoped = [
         record for record in scoped_records if record.get("status", "active") == "active"
@@ -323,7 +339,7 @@ def _scoped_elo_entries(
         if _record_match_key(entry.record) == _record_match_key(active_scoped[scoped_idx]):
             scoped_entries.append(entry)
             scoped_idx += 1
-    return final_elo, scoped_entries
+    return final_elo, scoped_entries, all_history
 
 
 def _recent_elo_matches_from_entries(
@@ -374,7 +390,7 @@ def query_player_profile_from_records(
 
     trend: dict[str, int | float]
     if system == "elo":
-        final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
+        final_elo, scoped_entries, all_history = _scoped_elo_entries(all_records, scoped_records)
         stats = _elo_stats_from_entries(final_elo, scoped_entries)
         latest_matches = _recent_elo_matches_from_entries(scoped_entries, player, recent_limit)
         trend = {
@@ -395,7 +411,7 @@ def query_player_profile_from_records(
 
     player_stats = stats.get(player)
 
-    return {
+    result: dict[str, object] = {
         "player": player,
         "summary": {
             "games": player_stats["games"] if player_stats else 0,
@@ -411,6 +427,10 @@ def query_player_profile_from_records(
         "toughest_opponent": toughest_opponent,
         "recent_matches": latest_matches,
     }
+    if system == "elo":
+        count = elo_match_counts(all_history).get(player, 0)
+        result.update(match_count=count, qualified=count >= ELO_QUALIFYING_MATCHES)
+    return result
 
 
 def calculate_form_score(recent_form_5: str) -> float | None:
@@ -504,7 +524,7 @@ def query_player_stats_from_records(
 ) -> dict[str, dict]:
     validate_rating_system(system)
     if system == "elo":
-        final_elo, scoped_entries = _scoped_elo_entries(all_records, scoped_records)
+        final_elo, scoped_entries, _ = _scoped_elo_entries(all_records, scoped_records)
         return _elo_stats_from_entries(final_elo, scoped_entries)
 
     latest_level_after: dict[str, float] = {}

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from string import capwords
-from typing import Any, Mapping, Sequence, TypedDict
+from typing import Any, Mapping, NotRequired, Sequence, TypedDict
 
 import trueskill
 from odds import win_probability
@@ -19,8 +19,10 @@ from services.domain_models import (
     validate_scope,
 )
 from services.elo import (
+    ELO_QUALIFYING_MATCHES,
     EloHistoryEntry,
     elo_expected_score,
+    elo_match_counts,
     elo_total,
     replay_elo_history,
     team_elo_rating,
@@ -105,7 +107,7 @@ def _enrich_matches(
     *,
     system: RatingSystem,
     mode: MatchMode,
-) -> list[_EnrichedMatch]:
+) -> tuple[list[_EnrichedMatch], dict[str, int]]:
     active_all = [
         r for r in all_records if r.get("status", "active") == "active" and _has_valid_lineups(r)
     ]
@@ -114,8 +116,10 @@ def _enrich_matches(
     ]
 
     elo_entries_by_index: list[EloHistoryEntry] | None = None
+    counts: dict[str, int] = {}
     if system == "elo":
         _, all_elo_history = replay_elo_history(active_all)
+        counts = elo_match_counts(all_elo_history)
         matched_entries: list[EloHistoryEntry] = []
         scoped_idx = 0
         for entry in all_elo_history:
@@ -231,7 +235,7 @@ def _enrich_matches(
             )
         )
 
-    return enriched
+    return enriched, counts
 
 
 def _volume_granularity(scope: str) -> str:
@@ -468,6 +472,8 @@ class _PlayerBreakdownRow(TypedDict):
     peak_timestamp: str | None
     current_rating: int | float | None
     net_change: int | float
+    match_count: NotRequired[int]
+    qualified: NotRequired[bool]
 
 
 def _build_trajectories_and_breakdown(
@@ -1226,8 +1232,19 @@ def build_analytics_from_records(
     validate_rating_system(system)
     validate_match_mode(mode)
 
-    matches = _enrich_matches(all_records, scoped_records, system=system, mode=mode)
+    matches, counts = _enrich_matches(all_records, scoped_records, system=system, mode=mode)
     trajectories, player_breakdown = _build_trajectories_and_breakdown(matches, system=system)
+    if system == "elo":
+        players = trajectories.get("players")
+        for row in player_breakdown:
+            count = counts[row["player_id"]]
+            row["match_count"] = count
+            row["qualified"] = count >= ELO_QUALIFYING_MATCHES
+        if isinstance(players, list):
+            for row in players:
+                count = counts[row["player_id"]]
+                row["match_count"] = count
+                row["qualified"] = count >= ELO_QUALIFYING_MATCHES
     return {
         "filters": {"scope": scope, "system": system, "mode": mode},
         "overview": _build_overview(matches),
@@ -1262,7 +1279,7 @@ def build_public_h2h_from_records(
     if not p1_id or not p2_id or p1_id == p2_id:
         raise ValueError("two distinct player identifiers are required")
 
-    matches = _enrich_matches(all_records, scoped_records, system=system, mode=mode)
+    matches, _ = _enrich_matches(all_records, scoped_records, system=system, mode=mode)
 
     opp_matches = opp_p1_w = opp_p2_w = opp_draws = 0
     opp_singles = {"matches": 0, "p1_wins": 0, "p2_wins": 0, "draws": 0}

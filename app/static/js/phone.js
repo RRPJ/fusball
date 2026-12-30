@@ -208,6 +208,10 @@
         return;
       }
       banner.style.display = 'block';
+      if (state.leaderboardSystem === 'elo' && !state.leaderboardCacheAt) {
+        banner.textContent = `${state.offlineReason || 'API offline.'} Elo leaderboard unavailable; no compatible snapshot.`;
+        return;
+      }
       const cacheText = state.leaderboardCacheAt
         ? ` Cached leaderboard age: ${formatAge(state.leaderboardCacheAt)}.`
         : ' Cached leaderboard age is unknown.';
@@ -238,6 +242,8 @@
       if (state.offline) {
         if (state.leaderboardCacheAt) {
           node.textContent = `Snapshot mode. Showing cached leaderboard from ${formatAge(state.leaderboardCacheAt)} until the API is reachable again.`;
+        } else if (state.leaderboardSystem === 'elo') {
+          node.textContent = 'Elo leaderboard unavailable; no compatible snapshot.';
         } else {
           node.textContent = 'Snapshot mode. No cache age is available yet.';
         }
@@ -372,7 +378,8 @@
 
     function cacheLeaderboard(items, system = state.leaderboardSystem) {
       const needsStats = ['form', 'streak', 'improved'].includes(state.leaderboardSort);
-      if (state.leaderboardItemsScope !== (system === 'elo' ? 'all' : state.leaderboardFilter) ||
+      if (state.leaderboardItemsSystem !== system ||
+          state.leaderboardItemsScope !== (system === 'elo' ? 'all' : state.leaderboardFilter) ||
           (needsStats && (!state.playerStats || state.playerStatsScope !== state.leaderboardFilter ||
             state.playerStatsSystem !== system))) return;
       try {
@@ -463,6 +470,10 @@
       state.leaderboardSource = 'cache';
       state.leaderboardItemsSystem = cached.system;
       renderLeaderboard(cached.items);
+      if (cached.system === 'elo' && !cached.cachedAt) {
+        document.getElementById('leaderboardBody').innerHTML =
+          "<tr><td colspan='3'>Leaderboard unavailable; no compatible snapshot.</td></tr>";
+      }
     }
 
     const DEFAULT_OFFLINE_REASON = 'API offline.';

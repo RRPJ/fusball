@@ -238,14 +238,15 @@ window.addEventListener('load', async () => {
     delete savedSnapshots.bySystem.elo.qualificationVersion;
     localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(savedSnapshots));
     byId('systemEloBtn').click();
-    assert(!byId('leaderboardBody').textContent.includes('Alice'), 'old Elo snapshot must be rejected');
+    assert(byId('leaderboardBody').textContent.includes('Leaderboard unavailable'), 'old Elo snapshot must be unavailable');
+    assert(byId('offlineBanner').textContent.includes('unavailable'), 'offline banner must not claim a missing snapshot');
     byId('systemTrueSkillBtn').click();
     // Dropping the Elo cache entry and switching to Elo offline must not leak TrueSkill rows.
     const rawSnapshot = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot') || '{}');
     if (rawSnapshot.bySystem) delete rawSnapshot.bySystem.elo;
     localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(rawSnapshot));
     byId('systemEloBtn').click();
-    assert(byId('leaderboardBody').textContent.includes('No players found.'), 'missing Elo snapshot leaked TrueSkill rows');
+    assert(byId('leaderboardBody').textContent.includes('Leaderboard unavailable'), 'missing Elo snapshot leaked TrueSkill rows');
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;
