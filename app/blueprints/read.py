@@ -13,6 +13,7 @@ from services.domain_models import (
     parse_match_mode,
     parse_rating_system,
 )
+from services.elo import ELO_QUALIFYING_MATCHES
 from services.leaderboard import load_leaderboard
 from services.match_service import odds_ratio_for_teams
 from services.phone_request_context import PhoneApiContext
@@ -29,7 +30,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return {key: value[key] for key in keys if key in value}
 
     def public_profile(profile: dict) -> dict:
-        result = pick(profile, ("player",))
+        result = pick(profile, ("player", "match_count", "qualified"))
         result["summary"] = pick(
             profile.get("summary", {}),
             ("games", "wins", "win_rate", "streak", "form_score", "recent_form_5", "last_match"),
@@ -72,6 +73,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return jsonify({"error": "invalid system"}), 400
+        if system == "elo" and scope != "all":
+            return jsonify({"error": "Elo leaderboard requires scope=all"}), 400
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
             return error_response
@@ -93,6 +96,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
                         "level",
                         "offense_level",
                         "defense_level",
+                        "qualified",
+                        "match_count",
                     ),
                 )
                 for row in rows
@@ -263,6 +268,11 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
                     name, scope=scope, recent_limit=recent_limit, system=system
                 )
             )
+            if system == "elo":
+                stats = store.query_player_stats(scope="all", system="elo")
+                count = stats.get(name, {}).get("games", 0)
+                profile["match_count"] = count
+                profile["qualified"] = count >= ELO_QUALIFYING_MATCHES
             return jsonify(public_profile(profile) if public_request() else profile)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -295,7 +305,18 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         assert store is not None
 
         try:
-            return jsonify(store.query_analytics(scope=scope, system=system, mode=mode))
+            analytics = store.query_analytics(scope=scope, system=system, mode=mode)
+            if system == "elo":
+                stats = store.query_player_stats(scope="all", system="elo")
+                trajectories = analytics.get("trajectories")
+                players = trajectories.get("players", []) if isinstance(trajectories, dict) else []
+                breakdown = analytics.get("player_breakdown")
+                if isinstance(breakdown, list) and isinstance(players, list):
+                    for row in [*breakdown, *players]:
+                        count = stats.get(row["player_id"], {}).get("games", 0)
+                        row["match_count"] = count
+                        row["qualified"] = count >= ELO_QUALIFYING_MATCHES
+            return jsonify(analytics)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 

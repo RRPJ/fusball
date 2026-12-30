@@ -895,10 +895,9 @@ class EloCalculationAndReplayTests(unittest.TestCase):
             # Each player starts at 1500; delta = 16 * ln(3) ≈ 17.5778.
             # alice: off=1517.5778 -> 1518, def=1500 -> 1500, total=1508.7889 -> 1509.
             # bob:   off=1500 -> 1500, def=1517.5778 -> 1518, total=1508.7889 -> 1509.
-            self.assertEqual(by_id["alice"]["rank"], "1-2")
-            self.assertEqual(by_id["bob"]["rank"], "1-2")
-            self.assertEqual(by_id["carol"]["rank"], "3-4")
-            self.assertEqual(by_id["dave"]["rank"], "3-4")
+            for name in ("alice", "bob", "carol", "dave"):
+                self.assertIsNone(by_id[name]["rank"])
+                self.assertFalse(by_id[name]["qualified"])
 
             self.assertIs(type(by_id["alice"]["level"]), int)
             self.assertIs(type(by_id["alice"]["offense_level"]), int)

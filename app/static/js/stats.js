@@ -425,7 +425,7 @@
 
     const seriesLabel = {total: 'Total', offense: 'Offense', defense: 'Defense'}[state.series];
     const unitNote = state.system === 'elo'
-      ? 'Elo points (integer-rounded)'
+      ? 'full-history Elo observed in the selected period (integer-rounded)'
       : 'TrueSkill exposed level (mu − 3·sigma)';
     els.trajectoryCaption.textContent = `${seriesLabel} rating · ${unitNote} · chronological calendar axis across all in-scope matches.`;
 
@@ -450,7 +450,7 @@
       return `
         <button type="button" class="player-chip${selected ? ' selected' : ''}" data-pick-player="${esc(p.player_id)}" aria-pressed="${selected}" ${disableAdd || disableRemove ? 'disabled' : ''}>
           <span class="swatch" style="background:${color}"></span>
-          <span>${esc(p.name)}</span>
+          <span>${esc(p.name)}${state.system === 'elo' && !p.qualified ? ` (Provisional ${esc(p.match_count)}/20)` : ''}</span>
         </button>
       `;
     }).join('');
@@ -594,7 +594,7 @@
       const clutchText = clutchTotal ? `${row.clutch_wins}–${row.clutch_losses}` : '—';
       return `
         <tr>
-          <td><button type="button" class="table-player-btn" data-focus-player="${esc(row.player_id)}">${esc(row.name)}</button></td>
+          <td><button type="button" class="table-player-btn" data-focus-player="${esc(row.player_id)}">${esc(row.name)}</button>${state.system === 'elo' && !row.qualified ? ` <span>Provisional ${esc(row.match_count)}/20</span>` : ''}</td>
           <td>${esc(row.games)}</td>
           <td>${esc(row.wins)}–${esc(row.losses)}</td>
           <td>${pct(row.win_rate, 1)}</td>

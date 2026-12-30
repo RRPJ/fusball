@@ -16,6 +16,7 @@
   const isValidSnapshot = saved =>
     saved && labels[saved.metric] && periods[saved.scope] && systems[saved.system] &&
     !(saved.metric === 'improved' && saved.scope === 'all') &&
+    (saved.system !== 'elo' || saved.qualificationVersion === 1) &&
     Array.isArray(saved.items) && saved.stats && typeof saved.stats === 'object';
   const readCache = (activeSystem = system) => {
     try {
@@ -56,15 +57,17 @@
     metricButtons.forEach(button => {
       button.classList.toggle('active', button.dataset.metric === metric);
       button.setAttribute('aria-pressed', String(button.dataset.metric === metric));
-      button.disabled = stale || (button.dataset.metric === 'improved' && scope === 'all');
+      button.disabled = stale || (system !== 'elo' && button.dataset.metric === 'improved' && scope === 'all');
     });
     periodButtons.forEach(button => {
       button.classList.toggle('active', button.dataset.scope === scope);
       button.setAttribute('aria-pressed', String(button.dataset.scope === scope));
-      button.disabled = stale;
+      button.disabled = stale || (system === 'elo' && metric !== 'improved' && button.dataset.scope !== 'all');
     });
     document.getElementById('metricHeader').textContent = labels[metric];
-    document.getElementById('hint').textContent = metric === 'improved' ? 'Improved: delta on all-time leaderboard baseline.' : '';
+    document.getElementById('hint').textContent = metric === 'improved'
+      ? (system === 'elo' ? 'Improved: net change in full-history Elo during the selected period.' : 'Improved: delta on all-time leaderboard baseline.')
+      : '';
   }
   function formKey(data) {
     const raw = data && typeof data.recent_form_5 === 'string'
@@ -121,14 +124,25 @@
       return;
     }
     const activeSystem = snapshot.system || system;
-    const rows = [...snapshot.items].sort((a, b) =>
+    const rows = [...snapshot.items].filter(row =>
+      activeSystem !== 'elo' || metric !== 'improved' || Boolean(snapshot.stats[row.player_id])
+    ).sort((a, b) =>
       metric === 'form'
         ? compareForm(a, b, snapshot.stats)
         : sortValue(b, snapshot.stats) - sortValue(a, snapshot.stats) || Number(a.position || 999) - Number(b.position || 999)
     );
-    body.innerHTML = rows.length ? rows.map((row, i) =>
-      `<tr><td>${i + 1}</td><td><button class="btn small profile-link" type="button" ${stale ? 'disabled' : ''} data-player="${esc(row.player_id)}">${esc(row.name)}</button><div class="sub">Off&nbsp;${esc(formatRating(row.offense_level, activeSystem))} · Def&nbsp;${esc(formatRating(row.defense_level, activeSystem))}</div></td><td>${metricValue(row, snapshot.stats, activeSystem)}</td></tr>`
-    ).join('') : '<tr><td colspan="3">No players found.</td></tr>';
+    const renderRows = (items, provisional = false) => items.map((row, i) =>
+      `<tr><td>${provisional ? '' : i + 1}</td><td><button class="btn small profile-link" type="button" ${stale ? 'disabled' : ''} data-player="${esc(row.player_id)}">${esc(row.name)}</button><div class="sub">Off&nbsp;${esc(formatRating(row.offense_level, activeSystem))} · Def&nbsp;${esc(formatRating(row.defense_level, activeSystem))}${provisional ? ` · Elo ${esc(row.level)} · ${esc(row.match_count)}/20 matches` : ''}</div></td><td>${metricValue(row, snapshot.stats, activeSystem)}</td></tr>`
+    ).join('');
+    if (activeSystem === 'elo') {
+      const ranked = rows.filter(row => row.qualified);
+      const provisional = rows.filter(row => !row.qualified);
+      body.innerHTML = '<tr><th colspan="3">Ranked</th></tr>' +
+        (ranked.length ? renderRows(ranked) : '<tr><td colspan="3">No qualified players.</td></tr>') +
+        '<tr><th colspan="3">Provisional</th></tr>' + renderRows(provisional, true);
+    } else {
+      body.innerHTML = rows.length ? renderRows(rows) : '<tr><td colspan="3">No players found.</td></tr>';
+    }
     body.querySelectorAll('.profile-link').forEach(button => button.addEventListener('click', () => openProfile(button)));
   }
   function fail(message) {
@@ -158,11 +172,12 @@
     status.textContent = 'Loading standings...';
     try {
       const query = `scope=${encodeURIComponent(scope)}&system=${encodeURIComponent(system)}`;
-      const requests = [getJson(`/api/public/leaderboard?limit=50&${query}`)];
+      const leaderboardQuery = `scope=${system === 'elo' ? 'all' : encodeURIComponent(scope)}&system=${encodeURIComponent(system)}`;
+      const requests = [getJson(`/api/public/leaderboard?limit=50&${leaderboardQuery}`)];
       if (statsRequired(metric)) requests.push(getJson(`/api/public/stats?${query}`));
       const [data, stats = {}] = await Promise.all(requests);
       if (request !== version) return;
-      snapshot = {metric, scope, system, items: data.items, stats, savedAt: new Date().toLocaleString()};
+      snapshot = {metric, scope, system, items: data.items, stats, qualificationVersion: 1, savedAt: new Date().toLocaleString()};
       stale = false;
       saveCache(snapshot);
       status.textContent = `Live leaderboard: ${labels[metric]}, ${periods[scope]} (${systems[system]}).`;
@@ -200,14 +215,28 @@
     const selectedScope = scope, selectedSystem = system, request = version;
     try {
       const data = await getJson(`/api/public/player/${encodeURIComponent(button.dataset.player)}/profile?scope=${encodeURIComponent(selectedScope)}&system=${encodeURIComponent(selectedSystem)}&recent_limit=5`);
-      if (request === version && !stale && expanded.isConnected) expanded.firstElementChild.innerHTML = profileHtml(data, selectedSystem);
+      if (request === version && !stale && expanded.isConnected) {
+        const basis = selectedSystem === 'elo'
+          ? `<div class="profile-meta">${data.qualified ? 'Qualified' : `Provisional · ${esc(data.match_count)}/20 matches`} · Changes show full-history Elo observed in the selected period.</div>`
+          : '';
+        expanded.firstElementChild.innerHTML = profileHtml(data, selectedSystem)
+          .replace('<div class="profile-panel">', `<div class="profile-panel">${basis}`);
+      }
     } catch (error) {
       if (request !== version) return;
       fail(navigator.onLine ? `Could not load player profile. ${error.message}` : 'Offline.');
     }
   }
-  systemButtons.forEach(button => button.addEventListener('click', () => { system = button.dataset.system; refresh(); }));
-  metricButtons.forEach(button => button.addEventListener('click', () => { metric = button.dataset.metric; refresh(); }));
+  systemButtons.forEach(button => button.addEventListener('click', () => {
+    system = button.dataset.system;
+    if (system === 'elo' && metric !== 'improved') scope = 'all';
+    refresh();
+  }));
+  metricButtons.forEach(button => button.addEventListener('click', () => {
+    metric = button.dataset.metric;
+    if (system === 'elo') scope = metric === 'improved' ? (scope === 'all' ? 'this_week' : scope) : 'all';
+    refresh();
+  }));
   periodButtons.forEach(button => button.addEventListener('click', () => {
     scope = button.dataset.scope;
     if (scope === 'all' && metric === 'improved') metric = 'total';

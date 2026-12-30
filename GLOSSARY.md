@@ -25,6 +25,9 @@ A summary of a player's statistics and recent matches.
 **Present player**:
 A player currently marked as available to be picked for a match. A player who is not present is **away**. *Avoid*: active player (active describes a match that has not been voided).
 
+**Provisional Elo player**:
+A player who has not played enough matches to qualify for ranked Elo **Leaderboard** standings.
+
 **Rating system**:
 The scoring model used to compute player offense, defense, and total ratings (`TrueSkill` by default, or replay-computed `Elo`). *Avoid*: ranking system, algorithm, engine.
 

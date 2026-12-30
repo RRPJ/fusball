@@ -8,7 +8,7 @@ import trueskill
 from odds import playerLevel
 
 from services.domain_models import RatingSystem, validate_rating_system
-from services.elo import elo_total
+from services.elo import ELO_QUALIFYING_MATCHES, elo_total
 from services.player_store import rank_labels_by_name, rank_labels_for_levels, ranked_players
 from services.store_contracts import BaseWriteStore
 
@@ -28,21 +28,35 @@ def load_leaderboard(
         if not elo_ratings:
             return []
 
+        stats = store.query_player_stats(scope="all", system="elo")
         ranked_elo = sorted(
             elo_ratings.items(),
             key=lambda kv: (-elo_total(kv[1]), kv[0]),
         )
+        qualified = [
+            (name, rating)
+            for name, rating in ranked_elo
+            if stats[name]["games"] >= ELO_QUALIFYING_MATCHES
+        ]
+        provisional = [
+            (name, rating)
+            for name, rating in ranked_elo
+            if stats[name]["games"] < ELO_QUALIFYING_MATCHES
+        ]
         labels = rank_labels_for_levels(
-            [(name, round(elo_total(elo_rating))) for name, elo_rating in ranked_elo]
+            [(name, round(elo_total(elo_rating))) for name, elo_rating in qualified]
         )
         rows: list[dict[str, object]] = []
-        for index, (name, elo_rating) in enumerate(ranked_elo[:limit], start=1):
+        for index, (name, elo_rating) in enumerate((qualified + provisional)[:limit], start=1):
+            is_qualified = name in labels
             rows.append(
                 {
-                    "position": index,
+                    "position": index if is_qualified else None,
                     "name": capwords(name),
                     **({"player_id": name} if include_player_id else {}),
-                    "rank": labels[name],
+                    "rank": labels[name] if is_qualified else None,
+                    "qualified": is_qualified,
+                    "match_count": stats[name]["games"],
                     "level": int(round(elo_total(elo_rating))),
                     "offense_level": int(round(elo_rating[0])),
                     "defense_level": int(round(elo_rating[1])),

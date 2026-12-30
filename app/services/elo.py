@@ -9,6 +9,7 @@ from services.domain_models import EloRating
 
 ELO_INITIAL_RATING = 1500.0
 ELO_K_FACTOR = 32.0
+ELO_QUALIFYING_MATCHES = 20
 
 
 class EloSnapshot(NamedTuple):

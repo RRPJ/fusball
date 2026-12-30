@@ -804,6 +804,13 @@ class StatsBrowserRegressionTests(unittest.TestCase):
                 records, records, "alice", "bob", scope="all", system="elo", mode="doubles"
             ),
         }
+        for key in ("doubles_elo", "singles_elo"):
+            for row in payloads[key]["player_breakdown"]:
+                row["qualified"] = False
+                row["match_count"] = 4
+            for row in payloads[key]["trajectories"]["players"]:
+                row["qualified"] = False
+                row["match_count"] = 4
 
         page = (
             create_app(operator_token="test-token")
@@ -860,6 +867,10 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             const h2hText = document.getElementById('h2hResult').textContent;
             const h2hRendered = h2hText.includes('As opponents');
             const noOverflow = document.documentElement.scrollWidth <= window.innerWidth;
+            const caption = document.getElementById('trajectoryCaption').textContent;
+            const eloLabels = caption.includes('full-history Elo') &&
+              document.getElementById('playerPicker').textContent.includes('Provisional') &&
+              document.getElementById('breakdownBody').textContent.includes('Provisional');
 
             // Switch to shutouts tab
             document.querySelector('[data-notable-tab="shutouts"]').click();
@@ -895,12 +906,12 @@ class StatsBrowserRegressionTests(unittest.TestCase):
             const ok = hasSvgs && eloActive && modeNoteVisible && dedupedPlayers &&
               thAriaSort && !btnAriaSort && h2hRendered && noOverflow &&
               shutoutRendered && h2hCleared && h2hErrShown && h2hRetryShown &&
-              h2hRecovered && singlesNote && errorShown;
+              h2hRecovered && singlesNote && errorShown && eloLabels;
             window.parent.postMessage(ok ? 'pass' : JSON.stringify({{
               hasSvgs, eloActive, modeNoteVisible, dedupedPlayers,
               thAriaSort, btnAriaSort, h2hRendered, noOverflow,
               shutoutRendered, h2hCleared, h2hErrShown, h2hRetryShown,
-              h2hRecovered, singlesNote, errorShown,
+              h2hRecovered, singlesNote, errorShown, eloLabels,
               scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth
             }}), '*');
           }} catch (err) {{
