@@ -662,8 +662,19 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
     let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(url);
-        copied = true;
+        let timerId;
+        const write = Promise.resolve(navigator.clipboard.writeText(url));
+        // Prevent an unhandled rejection if writeText fails after the timeout wins.
+        write.catch(() => {});
+        const timeout = new Promise((_, reject) => {
+          timerId = setTimeout(() => reject(new Error('Clipboard timeout')), 500);
+        });
+        try {
+          await Promise.race([write, timeout]);
+          copied = true;
+        } finally {
+          clearTimeout(timerId);
+        }
       }
     } catch {
       copied = false;
