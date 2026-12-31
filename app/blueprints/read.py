@@ -29,7 +29,7 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         return {key: value[key] for key in keys if key in value}
 
     def public_profile(profile: dict) -> dict:
-        result = pick(profile, ("player",))
+        result = pick(profile, ("player", "match_count", "qualified"))
         result["summary"] = pick(
             profile.get("summary", {}),
             ("games", "wins", "win_rate", "streak", "form_score", "recent_form_5", "last_match"),
@@ -72,6 +72,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
         system = parse_rating_system(request.args.get("system", default="trueskill", type=str))
         if system is None:
             return jsonify({"error": "invalid system"}), 400
+        if system == "elo" and scope != "all":
+            return jsonify({"error": "Elo leaderboard requires scope=all"}), 400
         store, error_response = ctx.resolve_write_store()
         if error_response is not None:
             return error_response
@@ -93,6 +95,8 @@ def create_read_blueprint(ctx: PhoneApiContext) -> Blueprint:
                         "level",
                         "offense_level",
                         "defense_level",
+                        "qualified",
+                        "match_count",
                     ),
                 )
                 for row in rows

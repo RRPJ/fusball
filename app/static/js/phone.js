@@ -29,6 +29,7 @@
       leaderboardSystem: 'trueskill',
       leaderboardItems: [],
       leaderboardItemsSystem: 'trueskill',
+      leaderboardItemsScope: 'all',
       playerStats: null,
       playerStatsScope: null,
       playerStatsSystem: null,
@@ -207,6 +208,10 @@
         return;
       }
       banner.style.display = 'block';
+      if (state.leaderboardSystem === 'elo' && !state.leaderboardCacheAt) {
+        banner.textContent = `${state.offlineReason || 'API offline.'} Elo leaderboard unavailable; no compatible snapshot.`;
+        return;
+      }
       const cacheText = state.leaderboardCacheAt
         ? ` Cached leaderboard age: ${formatAge(state.leaderboardCacheAt)}.`
         : ' Cached leaderboard age is unknown.';
@@ -237,6 +242,8 @@
       if (state.offline) {
         if (state.leaderboardCacheAt) {
           node.textContent = `Snapshot mode. Showing cached leaderboard from ${formatAge(state.leaderboardCacheAt)} until the API is reachable again.`;
+        } else if (state.leaderboardSystem === 'elo') {
+          node.textContent = 'Elo leaderboard unavailable; no compatible snapshot.';
         } else {
           node.textContent = 'Snapshot mode. No cache age is available yet.';
         }
@@ -370,12 +377,20 @@
     }
 
     function cacheLeaderboard(items, system = state.leaderboardSystem) {
+      const needsStats = ['form', 'streak', 'improved'].includes(state.leaderboardSort);
+      if (state.leaderboardItemsSystem !== system ||
+          state.leaderboardItemsScope !== (system === 'elo' ? 'all' : state.leaderboardFilter) ||
+          (needsStats && (!state.playerStats || state.playerStatsScope !== state.leaderboardFilter ||
+            state.playerStatsSystem !== system))) return;
       try {
         const entry = {
           items: items || [],
           cachedAt: new Date().toISOString(),
           scope: state.leaderboardFilter,
           system,
+          qualificationVersion: 1,
+          metric: state.leaderboardSort,
+          stats: needsStats ? state.playerStats : null,
         };
         let existing = {};
         try {
@@ -410,12 +425,14 @@
         const parsed = JSON.parse(raw);
         if (parsed && parsed.bySystem && typeof parsed.bySystem === 'object') {
           const entry = parsed.bySystem[system];
-          if (entry && Array.isArray(entry.items)) {
+          if (entry && Array.isArray(entry.items) && (system !== 'elo' || entry.qualificationVersion === 1)) {
             return {
               items: entry.items,
               cachedAt: entry.cachedAt || null,
               scope: entry.scope || null,
               system,
+              metric: entry.metric || null,
+              stats: entry.stats || null,
             };
           }
           return empty;
@@ -427,7 +444,7 @@
         }
         if (parsed && Array.isArray(parsed.items)) {
           const entrySystem = parsed.system || 'trueskill';
-          if (entrySystem !== system) return empty;
+          if (entrySystem !== system || system === 'elo') return empty;
           return {
             items: parsed.items,
             cachedAt: parsed.cachedAt || null,
@@ -438,6 +455,24 @@
         return empty;
       } catch {
         return empty;
+      }
+    }
+
+    function restoreLeaderboardSnapshot(cached) {
+      if (cached.metric && cached.scope) {
+        setLeaderboardFilter(cached.scope);
+        state.playerStats = cached.stats;
+        state.playerStatsScope = cached.scope;
+        state.playerStatsSystem = cached.system;
+        setLeaderboardSort(cached.metric);
+      }
+      state.leaderboardItemsScope = cached.system === 'elo' ? 'all' : cached.scope;
+      state.leaderboardSource = 'cache';
+      state.leaderboardItemsSystem = cached.system;
+      renderLeaderboard(cached.items);
+      if (cached.system === 'elo' && !cached.cachedAt) {
+        document.getElementById('leaderboardBody').innerHTML =
+          "<tr><td colspan='3'>Leaderboard unavailable; no compatible snapshot.</td></tr>";
       }
     }
 
@@ -490,10 +525,9 @@
       leaderboardSection.classList.add('active');
       const cached = readCachedLeaderboard(state.leaderboardSystem);
       state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
-      if (cached.items.length || state.leaderboardItemsSystem !== state.leaderboardSystem) {
-        state.leaderboardSource = 'cache';
-        state.leaderboardItemsSystem = state.leaderboardSystem;
-        renderLeaderboard(cached.items);
+      if (cached.items.length || state.leaderboardItemsSystem !== state.leaderboardSystem ||
+          state.leaderboardSystem === 'elo') {
+        restoreLeaderboardSnapshot(cached);
       }
       renderOfflineBanner();
       setStatus(`${nextReason} Match entry is disabled.`, 'bad');
@@ -1386,6 +1420,11 @@
 
     function setLeaderboardSystem(system) {
       state.leaderboardSystem = system;
+      if (system === 'elo' && state.leaderboardSort !== 'improved' && state.leaderboardFilter !== 'all') {
+        setLeaderboardFilter('all');
+      } else {
+        updateLeaderboardControls();
+      }
       state.playerStats = null;
       state.playerStatsScope = null;
       state.playerStatsSystem = null;
@@ -1401,9 +1440,7 @@
       if (state.offline) {
         const cached = readCachedLeaderboard(system);
         state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
-        state.leaderboardSource = 'cache';
-        state.leaderboardItemsSystem = system;
-        renderLeaderboard(cached.items);
+        restoreLeaderboardSnapshot(cached);
         renderOfflineBanner();
         renderLeaderboardFreshness();
         renderLiveStatus();
@@ -1425,10 +1462,15 @@
     }
 
     function setLeaderboardSort(mode) {
-      if (mode === 'improved' && state.leaderboardFilter === 'all') {
+      if (mode === 'improved' && state.leaderboardFilter === 'all' && state.leaderboardSystem !== 'elo') {
         return;
       }
       state.leaderboardSort = mode;
+      if (state.leaderboardSystem === 'elo') {
+        if (mode === 'improved' && state.leaderboardFilter === 'all') setLeaderboardFilter('this_week');
+        else if (mode !== 'improved' && state.leaderboardFilter !== 'all') setLeaderboardFilter('all');
+      }
+      updateLeaderboardControls();
       const ids = ['sortTotalBtn','sortAtkBtn','sortDefBtn','sortFormBtn','sortStreakBtn','sortImprovedBtn'];
       const modes = ['total','offense','defense','form','streak','improved'];
       const headers = ['Total','Offense','Defense','Form','Streak','Improved'];
@@ -1443,12 +1485,14 @@
       const hint = document.getElementById('metricHint');
       if (hint) {
         hint.textContent = mode === 'improved'
-          ? 'Improved: delta on all-time leaderboard baseline.'
+          ? (state.leaderboardSystem === 'elo'
+            ? 'Improved: net change in full-history Elo during the selected period.'
+            : 'Improved: delta on all-time leaderboard baseline.')
           : '';
       }
       const statsNeeded = ['form','streak','improved'].includes(mode);
       if (
-        statsNeeded &&
+        statsNeeded && !state.offline &&
         (
           !state.playerStats ||
           state.playerStatsScope !== state.leaderboardFilter ||
@@ -1458,6 +1502,7 @@
         fetchLeaderboardStats().catch(() => undefined);
       } else {
         renderLeaderboard(state.leaderboardItems);
+        if (!state.offline && state.leaderboardSource === 'live') cacheLeaderboard(state.leaderboardItems);
       }
     }
 
@@ -1492,6 +1537,7 @@
           state.playerStatsSystem = requestSystem;
           if (state.leaderboardItemsSystem === requestSystem) {
             renderLeaderboard(state.leaderboardItems);
+            if (state.leaderboardSource === 'live') cacheLeaderboard(state.leaderboardItems, requestSystem);
           }
           return data;
         });
@@ -1512,11 +1558,10 @@
         button.setAttribute('aria-pressed', String(f === scope));
       });
 
-      const improvedBtn = document.getElementById('sortImprovedBtn');
-      improvedBtn.disabled = f === 'all';
       if (f === 'all' && state.leaderboardSort === 'improved') {
         setLeaderboardSort('total');
       }
+      updateLeaderboardControls();
 
       if (!state.offline) {
         refreshLeaderboard().catch(() => undefined);
@@ -1528,15 +1573,30 @@
       }
     }
 
+    function updateLeaderboardControls() {
+      document.getElementById('sortImprovedBtn').disabled =
+        state.leaderboardSystem !== 'elo' && state.leaderboardFilter === 'all';
+      for (const id of ['filterThisQuarterBtn', 'filterThisMonthBtn', 'filterThisWeekBtn']) {
+        document.getElementById(id).disabled =
+          state.leaderboardSystem === 'elo' && state.leaderboardSort !== 'improved';
+      }
+    }
+
     function renderLeaderboard(items) {
       state.leaderboardItems = items || [];
       const body = document.getElementById('leaderboardBody');
-      const filtered = applyLeaderboardFilter(state.leaderboardItems);
+      const filtered = applyLeaderboardFilter(state.leaderboardItems).filter(row =>
+        state.leaderboardSystem !== 'elo' || state.leaderboardSort !== 'improved' ||
+        Boolean(state.playerStats && state.playerStats[leaderboardPlayerKey(row)])
+      );
       if (!filtered || filtered.length === 0) {
-        body.innerHTML = "<tr><td colspan='3'>No players found.</td></tr>";
+        body.innerHTML = state.leaderboardSystem === 'elo' && !state.offline
+          ? "<tr><th colspan='3'>Ranked</th></tr><tr><td colspan='3'>No qualified players.</td></tr><tr><th colspan='3'>Provisional</th></tr>"
+          : "<tr><td colspan='3'>No players found.</td></tr>";
         return;
       }
       const ordered = [...filtered].sort((a, b) => {
+        if (state.leaderboardSystem === 'elo' && a.qualified !== b.qualified) return a.qualified ? -1 : 1;
         if (state.leaderboardSort === 'form') {
           return compareLeaderboardForm(a, b);
         }
@@ -1545,12 +1605,31 @@
         return Number(a.position || 999) - Number(b.position || 999);
       });
       body.replaceChildren();
+      if (state.leaderboardSystem === 'elo') {
+        const heading = document.createElement('tr');
+        heading.innerHTML = "<th colspan='3'>Ranked</th>";
+        body.appendChild(heading);
+        if (!ordered.some(row => row.qualified)) {
+          const empty = document.createElement('tr');
+          empty.innerHTML = "<td colspan='3'>No qualified players.</td>";
+          body.appendChild(empty);
+        }
+      }
+      let qualifiedIndex = 0;
+      let provisionalHeading = false;
       ordered.forEach((row, idx) => {
+        const provisional = state.leaderboardSystem === 'elo' && !row.qualified;
+        if (provisional && !provisionalHeading) {
+          const heading = document.createElement('tr');
+          heading.innerHTML = "<th colspan='3'>Provisional</th>";
+          body.appendChild(heading);
+          provisionalHeading = true;
+        }
         const playerKey = leaderboardPlayerKey(row);
         const tr = document.createElement('tr');
         tr.className = 'lrow';
         const rank = document.createElement('td');
-        rank.textContent = idx + 1;
+        rank.textContent = provisional ? '' : String(state.leaderboardSystem === 'elo' ? ++qualifiedIndex : idx + 1);
         const player = document.createElement('td');
         const button = document.createElement('button');
         button.type = 'button';
@@ -1560,7 +1639,8 @@
         button.addEventListener('click', () => togglePlayerHistory(tr, playerKey));
         const sub = document.createElement('div');
         sub.className = 'sub';
-        sub.textContent = `Off\u00a0${formatLeaderboardRating(row.offense_level)} \u00b7 Def\u00a0${formatLeaderboardRating(row.defense_level)}`;
+        sub.textContent = `Off\u00a0${formatLeaderboardRating(row.offense_level)} \u00b7 Def\u00a0${formatLeaderboardRating(row.defense_level)}` +
+          (provisional ? ` \u00b7 Elo ${row.level} \u00b7 ${row.match_count}/20 matches` : '');
         player.append(button, sub);
         const metric = document.createElement('td');
         metric.innerHTML = leaderboardMetric(row);
@@ -1623,6 +1703,9 @@
           `</div>` +
           `<div class='profile-meta'>Form ${recentFormText(summary.recent_form_5 || '')}</div>` +
         `</div>` +
+        (activeSystem === 'elo'
+          ? `<div class='profile-meta'>${data.qualified ? 'Qualified' : `Provisional · ${data.match_count}/20 matches`} · Changes show full-history Elo observed in the selected period.</div>`
+          : '') +
         `<div class='profile-cards'>` +
           `<div class='profile-card'><div class='label'>Current Streak</div><div class='value'>${streakValue}</div><div class='subvalue'>Last match ${summary.last_match ? summary.last_match.slice(0, 10) : 'n/a'}</div></div>` +
           bestPartner +
@@ -1967,9 +2050,7 @@
       if (state.offline) {
         const cached = readCachedLeaderboard(requestSystem);
         state.leaderboardCacheAt = cached.cachedAt ? Date.parse(cached.cachedAt) : null;
-        state.leaderboardSource = 'cache';
-        state.leaderboardItemsSystem = requestSystem;
-        renderLeaderboard(cached.items);
+        restoreLeaderboardSnapshot(cached);
         renderLeaderboardFreshness();
         renderLiveStatus();
         return;
@@ -1979,7 +2060,7 @@
       state.leaderboardRequestVersion = requestVersion;
       const response = await apiFetch(
         '/api/leaderboard?limit=50&include_player_id=1&scope=' +
-          encodeURIComponent(requestScope) +
+          encodeURIComponent(requestSystem === 'elo' ? 'all' : requestScope) +
           '&system=' +
           encodeURIComponent(requestSystem),
         {
@@ -2001,6 +2082,7 @@
       const items = payload.items || [];
       state.leaderboardSource = 'live';
       state.leaderboardItemsSystem = requestSystem;
+      state.leaderboardItemsScope = requestSystem === 'elo' ? 'all' : requestScope;
       renderLeaderboard(items);
       cacheLeaderboard(items, requestSystem);
       renderLeaderboardFreshness();

@@ -191,17 +191,28 @@ window.addEventListener('load', async () => {
     await waitFor(() => byId('leaderboardBody').textContent.includes(expectedAliceElo), 'elo standings did not load');
     assert(byId('systemEloBtn').getAttribute('aria-pressed') === 'true', 'Elo selection not announced');
     assert(!byId('leaderboardBody').textContent.includes(newName), 'unplayed player should be omitted in Elo');
+    assert(byId('leaderboardBody').textContent.includes('Provisional'), 'provisional section missing');
+    assert(byId('leaderboardBody').textContent.includes('No qualified players'), 'empty ranked section missing');
+    assert(byId('leaderboardBody').textContent.includes('/20 matches'), 'match progress missing');
     const eloAliceRow = [...byId('leaderboardBody').querySelectorAll('tr')]
       .find(row => row.textContent.includes('Alice'));
     assert(eloAliceRow && eloAliceRow.lastElementChild.textContent === expectedAliceElo, 'elo whole-number rating');
+    assert(eloAliceRow.firstElementChild.textContent.trim() === '', 'provisional player must not be ranked');
     eloAliceRow.querySelector('button').click();
     const expectedEloProfileDelta = browserTestMode === 'doubles' ? 'Off +0 Def +18' : 'Off +18 Def +18';
     await waitFor(() => byId('leaderboardBody').textContent.includes(expectedEloProfileDelta), 'elo profile whole-number delta missing');
     assert(!byId('leaderboardBody').textContent.includes('+18.0'), 'elo profile delta must not show decimals');
-    byId('filterThisMonthBtn').click();
+    assert(byId('leaderboardBody').textContent.includes('full-history Elo'), 'Elo profile basis missing');
     byId('sortImprovedBtn').click();
+    assert(byId('filterThisWeekBtn').getAttribute('aria-pressed') === 'true', 'Elo Improved should default to week');
+    byId('filterThisMonthBtn').click();
     const expectedEloImproved = browserTestMode === 'doubles' ? '+26' : '+18';
     await waitFor(() => byId('leaderboardBody').textContent.includes(expectedEloImproved), 'elo improved missing');
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot') || '{}').bySystem?.elo;
+      return saved?.metric === 'improved' && saved.scope === 'this_month' && saved.stats;
+    }, 'elo improved snapshot not saved');
+    const improvedEloSnapshot = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot')).bySystem.elo;
     byId('filterAllBtn').click();
     await waitFor(() => byId('leaderboardBody').textContent.includes(expectedAliceElo), 'elo all-time return missing');
     byId('systemTrueSkillBtn').click();
@@ -215,17 +226,27 @@ window.addEventListener('load', async () => {
     assert(byId('stickyBar').getClientRects().length === 0, 'match entry available offline');
     assert(byId('leaderboardBody').textContent.includes('Alice'), 'cached leaderboard missing');
     assert(byId('leaderboardBody').textContent.includes(newName), 'cached TrueSkill snapshot missing unplayed player');
+    const savedSnapshots = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot'));
+    savedSnapshots.bySystem.elo = improvedEloSnapshot;
+    localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(savedSnapshots));
     byId('systemEloBtn').click();
-    assert(byId('leaderboardBody').textContent.includes(expectedAliceElo), 'cached Elo snapshot missing');
+    assert(byId('leaderboardBody').textContent.includes(expectedEloImproved), 'cached Elo Improved missing');
+    assert(byId('filterThisMonthBtn').getAttribute('aria-pressed') === 'true', 'cached Elo period missing');
     assert(!byId('leaderboardBody').textContent.includes(newName), 'offline Elo snapshot mixed TrueSkill data');
     byId('systemTrueSkillBtn').click();
     assert(byId('leaderboardBody').textContent.includes(newName), 'offline TrueSkill snapshot lost');
+    delete savedSnapshots.bySystem.elo.qualificationVersion;
+    localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(savedSnapshots));
+    byId('systemEloBtn').click();
+    assert(byId('leaderboardBody').textContent.includes('Leaderboard unavailable'), 'old Elo snapshot must be unavailable');
+    assert(byId('offlineBanner').textContent.includes('unavailable'), 'offline banner must not claim a missing snapshot');
+    byId('systemTrueSkillBtn').click();
     // Dropping the Elo cache entry and switching to Elo offline must not leak TrueSkill rows.
     const rawSnapshot = JSON.parse(localStorage.getItem('fusball_leaderboard_snapshot') || '{}');
     if (rawSnapshot.bySystem) delete rawSnapshot.bySystem.elo;
     localStorage.setItem('fusball_leaderboard_snapshot', JSON.stringify(rawSnapshot));
     byId('systemEloBtn').click();
-    assert(byId('leaderboardBody').textContent.includes('No players found.'), 'missing Elo snapshot leaked TrueSkill rows');
+    assert(byId('leaderboardBody').textContent.includes('Leaderboard unavailable'), 'missing Elo snapshot leaked TrueSkill rows');
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;

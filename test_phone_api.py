@@ -1671,6 +1671,8 @@ class PhoneApiTests(unittest.TestCase):
 
             for scope in ("all", "this_quarter", "this_month", "this_week"):
                 for system in ("trueskill", "elo"):
+                    if system == "elo" and scope != "all":
+                        continue
                     lb = client.get(
                         f"/api/leaderboard?scope={scope}&system={system}",
                         headers=admin_headers,
@@ -2411,6 +2413,133 @@ class C3AnalyticsApiTests(unittest.TestCase):
                 self.assertEqual(week_payload["alice"]["streak"], 1)
                 self.assertEqual(week_payload["alice"]["recent_form_5"], "W")
 
+    def test_elo_leaderboards_qualify_players_after_twenty_active_matches(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir)
+            with shelve.open(str(path / "playerdb")) as players:
+                for name in ("alice", "bob", "carol", "dave", "unplayed"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+            store = ShelveWriteStore(path)
+            for _ in range(19):
+                store.submit_match(["alice"], ["bob"], 5, 3, source="test")
+            client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+
+            for endpoint in ("/api/leaderboard", "/api/public/leaderboard"):
+                rows = client.get(f"{endpoint}?system=elo").get_json()["items"]
+                by_name = {row["name"]: row for row in rows}
+                self.assertNotIn("Unplayed", by_name)
+                self.assertEqual(by_name["Alice"]["match_count"], 19)
+                self.assertFalse(by_name["Alice"]["qualified"])
+                self.assertIsNone(by_name["Alice"]["rank"])
+                self.assertIsNone(by_name["Alice"]["position"])
+
+            final = store.submit_match(["alice", "carol"], ["bob", "dave"], 5, 3, source="test")
+            rows = client.get("/api/public/leaderboard?system=elo").get_json()["items"]
+            by_name = {row["name"]: row for row in rows}
+            self.assertEqual(by_name["Alice"]["match_count"], 20)
+            self.assertTrue(by_name["Alice"]["qualified"])
+            self.assertEqual(by_name["Alice"]["position"], 1)
+            self.assertEqual(by_name["Carol"]["match_count"], 1)
+            self.assertFalse(by_name["Carol"]["qualified"])
+            store.change_match_status(
+                final["match_id"], "voided", "admin", "Mistake", "void-final", expected_version=1
+            )
+            rows = client.get("/api/public/leaderboard?system=elo").get_json()["items"]
+            by_name = {row["name"]: row for row in rows}
+            self.assertEqual(by_name["Alice"]["match_count"], 19)
+            self.assertFalse(by_name["Alice"]["qualified"])
+            self.assertNotIn("Carol", by_name)
+            store.change_match_status(
+                final["match_id"], "active", "admin", "Restore", "restore-final", expected_version=2
+            )
+            rows = client.get("/api/public/leaderboard?system=elo").get_json()["items"]
+            self.assertTrue(next(row for row in rows if row["name"] == "Alice")["qualified"])
+
+    def test_elo_rank_ties_exclude_provisional_players(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir)
+            with shelve.open(str(path / "playerdb")) as players:
+                for name in ("alice", "bob", "carol", "dave", "erin", "frank"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+            store = ShelveWriteStore(path)
+            for _ in range(20):
+                store.submit_match(["alice", "bob"], ["carol", "dave"], 5, 3, source="test")
+            store.submit_match(["erin"], ["frank"], 5, 0, source="test")
+            client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+            rows = client.get("/api/public/leaderboard?system=elo").get_json()["items"]
+            by_name = {row["name"]: row for row in rows}
+            self.assertEqual(by_name["Alice"]["rank"], "1-2")
+            self.assertEqual(by_name["Bob"]["rank"], "1-2")
+            self.assertEqual(by_name["Carol"]["rank"], "3-4")
+            self.assertEqual(by_name["Dave"]["rank"], "3-4")
+            self.assertIsNone(by_name["Erin"]["rank"])
+            self.assertGreater(by_name["Erin"]["level"], by_name["Carol"]["level"])
+            limited = client.get("/api/public/leaderboard?system=elo&limit=5").get_json()
+            self.assertEqual(limited["count"], 5)
+            self.assertEqual(sum(row["qualified"] for row in limited["items"]), 4)
+
+    def test_elo_analytics_reports_all_time_qualification_in_bounded_views(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir)
+            with shelve.open(str(path / "playerdb")) as players:
+                for name in ("alice", "bob"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+            now = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
+            week_start = (now.astimezone() - timedelta(days=now.astimezone().weekday())).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            for index in range(19):
+                timestamp = (week_start - timedelta(days=2, seconds=index)).astimezone(timezone.utc)
+                self._write_history_record(path, timestamp, ["alice"], ["bob"], ["alice"], 5, 3)
+            self._write_history_record(
+                path,
+                (week_start + timedelta(hours=1)).astimezone(timezone.utc),
+                ["alice"],
+                ["bob"],
+                ["alice"],
+                5,
+                3,
+            )
+            with patch("services.match_history._current_utc", return_value=now):
+                client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+                data = client.get("/api/public/analytics?scope=this_week&system=elo").get_json()
+                self.assertEqual(data["player_breakdown"][0]["games"], 1)
+                self.assertTrue(data["player_breakdown"][0]["qualified"])
+                self.assertEqual(data["player_breakdown"][0]["match_count"], 20)
+                self.assertTrue(data["trajectories"]["players"][0]["qualified"])
+
+    def test_elo_profile_reports_current_all_time_qualification(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir)
+            with shelve.open(str(path / "playerdb")) as players:
+                for name in ("alice", "bob"):
+                    players[name] = (trueskill.Rating(), trueskill.Rating())
+            now = datetime(2026, 5, 20, 12, 0, tzinfo=timezone.utc)
+            self._write_history_record(
+                path, now - timedelta(days=30), ["alice"], ["bob"], ["alice"], 5, 3
+            )
+            with patch("services.match_history._current_utc", return_value=now):
+                client = create_app(db_dir=path, operator_token=self.operator_token).test_client()
+                for endpoint in ("/api/player/alice/profile", "/api/public/player/alice/profile"):
+                    profile = client.get(f"{endpoint}?system=elo&scope=this_week").get_json()
+                    self.assertEqual(profile["summary"]["games"], 0)
+                    self.assertEqual(profile["match_count"], 1)
+                    self.assertFalse(profile["qualified"])
+
+    def test_elo_leaderboards_reject_bounded_scopes_but_stats_keep_them(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            client = create_app(
+                db_dir=Path(tmpdir), operator_token=self.operator_token
+            ).test_client()
+            for scope in ("this_week", "this_month", "this_quarter"):
+                for endpoint in ("/api/leaderboard", "/api/public/leaderboard"):
+                    response = client.get(f"{endpoint}?system=elo&scope={scope}")
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("all", response.get_json()["error"].lower())
+                self.assertEqual(
+                    client.get(f"/api/public/stats?system=elo&scope={scope}").status_code, 200
+                )
+
     def test_invalid_rating_system_returns_400_across_public_and_authenticated_routes(
         self,
     ) -> None:
@@ -2493,17 +2622,11 @@ class C3AnalyticsApiTests(unittest.TestCase):
                     self.assertNotIn("defense_sigma", row)
                     self.assertIs(type(row["level"]), int)
 
-                # Public Elo leaderboard includes player_id and replays from 1500 in scope.
-                week_elo = client.get(
-                    "/api/public/leaderboard?scope=this_week&system=elo"
-                ).get_json()
-                assert week_elo is not None
-                by_id = {row["player_id"]: row for row in week_elo["items"]}
-                # Only doubles 5-3 is in this_week -> alice (off) and carol (def) tie at 1509.
-                self.assertEqual(by_id["alice"]["level"], 1509)
-                self.assertEqual(by_id["carol"]["level"], 1509)
-                self.assertEqual(by_id["alice"]["rank"], "1-2")
-                self.assertEqual(by_id["carol"]["rank"], "1-2")
+                # Bounded Elo standings are not supported; profile and stats remain scoped.
+                self.assertEqual(
+                    client.get("/api/public/leaderboard?scope=this_week&system=elo").status_code,
+                    400,
+                )
 
                 # Scoped stats improved and profile deltas/trend reflect all-time Elo progression
                 # (alice entered the week above 1500 from the pre-scope 5-0 win, so her gain is

@@ -879,8 +879,7 @@ class EloCalculationAndReplayTests(unittest.TestCase):
 
             store = ShelveWriteStore(tmp_path)
             # Symmetric doubles match: alice/bob win 5-3 over carol/dave.
-            # alice (off) and bob (def) gain identical delta -> tied rank "1-2".
-            # carol (off) and dave (def) lose identical delta -> tied rank "3-4".
+            # Teammates have identical totals but remain unranked after one match.
             # unplayed has zero active matches -> omitted from Elo leaderboard.
             store.submit_match(["alice", "bob"], ["carol", "dave"], 5, 3, source="test")
 
@@ -895,10 +894,9 @@ class EloCalculationAndReplayTests(unittest.TestCase):
             # Each player starts at 1500; delta = 16 * ln(3) ≈ 17.5778.
             # alice: off=1517.5778 -> 1518, def=1500 -> 1500, total=1508.7889 -> 1509.
             # bob:   off=1500 -> 1500, def=1517.5778 -> 1518, total=1508.7889 -> 1509.
-            self.assertEqual(by_id["alice"]["rank"], "1-2")
-            self.assertEqual(by_id["bob"]["rank"], "1-2")
-            self.assertEqual(by_id["carol"]["rank"], "3-4")
-            self.assertEqual(by_id["dave"]["rank"], "3-4")
+            for name in ("alice", "bob", "carol", "dave"):
+                self.assertIsNone(by_id[name]["rank"])
+                self.assertFalse(by_id[name]["qualified"])
 
             self.assertIs(type(by_id["alice"]["level"]), int)
             self.assertIs(type(by_id["alice"]["offense_level"]), int)

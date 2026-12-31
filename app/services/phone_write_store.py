@@ -36,6 +36,7 @@ from services.domain_models import (
 from services.elo import replay_elo_from_records
 from services.match_history import (
     append_match_history,
+    elo_leaderboard_from_records,
     match_counts_since,
     query_player_profile_from_records,
     query_player_stats_from_records,
@@ -322,6 +323,9 @@ class ShelveWriteStore(BaseWriteStore):
 
     def query_match_counts(self, since: datetime) -> dict[str, int]:
         return match_counts_since(self._all_history_records().values(), since)
+
+    def elo_leaderboard_data(self, scope: str) -> tuple[dict[str, EloRating], dict[str, int]]:
+        return elo_leaderboard_from_records(self._active_shelve_records(), scope)
 
     def query_h2h(self, p1: str, p2: str) -> dict:
         return shelve_query_h2h(self.db_dir, p1, p2)
@@ -977,6 +981,9 @@ class NeonWriteStore(BaseWriteStore):
             for record in self._decode_history_rows(rows)
             if record.get("status", "active") == "active"
         ]
+
+    def elo_leaderboard_data(self, scope: str) -> tuple[dict[str, EloRating], dict[str, int]]:
+        return elo_leaderboard_from_records(self._history_records(), scope)
 
     @staticmethod
     def _decode_history_rows(rows) -> list[MatchRecord]:

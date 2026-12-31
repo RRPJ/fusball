@@ -53,7 +53,17 @@ display name. The protected `/api/leaderboard` retains its existing default
 response and authorization; `include_player_id=1` opts in to the additional
 `player_id` field. The phone uses this option for its single protected
 leaderboard refresh. `/api/stats` and `/api/player/<name>/profile` responses
-and authorization are unchanged.
+and authorization are unchanged, apart from Elo qualification fields described
+below.
+
+Elo standings separate ranked players (at least 20 active all-time matches)
+from provisional players (1-19), who have no rank number and show progress
+toward 20. This threshold is not a statistical confidence guarantee. Elo
+Total, Offense, Defense, Form, and Streak use All time. Elo Improved uses a
+week, month, or quarter, defaults to This week when selected from All time,
+and shows only players active during that period. It sorts by net change in
+full-history Total Elo, with qualification still based on all-time matches.
+Changing rating systems while Improved is selected preserves a bounded period.
 
 Older phone snapshots without identifiers remain usable under the previous
 rules, including name-derived stats and profile links after reconnecting.
@@ -61,6 +71,10 @@ Because their formatted names can have lost distinguishing whitespace, these
 lookups cannot reliably distinguish all players. The phone warns that their
 identities are unverified until a successful refresh replaces the snapshot
 with canonical identifiers.
+
+Older Elo snapshots without qualification metadata are incompatible and are
+not displayed. A successful Elo refresh saves a compatible snapshot; existing
+compatible TrueSkill snapshots remain usable.
 
 Names, match lineups, opponents, scores, and rating changes are intentionally
 public in all authentication modes, even with a read PIN. Search-engine
@@ -104,7 +118,9 @@ unavailable:
   Duo Synergy) and Top Rivalries (min 3 matches), positive-only Hall of Records
   awards (min 5 matches for player rate awards), and Notable Matches tabs
   (`latest`, `upsets`, `swings`, `thrillers`, `shutouts`) with doubles teams in
-  human-facing `Defense + Offense` order.
+  human-facing `Defense + Offense` order. Elo player breakdown and trajectory
+  metadata include current all-time `match_count` and `qualified`; bounded
+  trajectories show full-history Elo observed during the selected period.
 - `GET /api/public/h2h?p1=<id>&p2=<id>&scope=<scope>&system=<system>&mode=<mode>`:
   requires two distinct player identifiers (`400` otherwise) and returns safe
   public head-to-head opponent and doubles-partner aggregates plus recent
@@ -252,10 +268,15 @@ level, and offense/defense values. For `system=trueskill`, `level` is the
 average of exposed offense and defense TrueSkill levels and rows include
 `offense_mu`, `offense_sigma`, `defense_mu`, and `defense_sigma`. For
 `system=elo`, ratings are computed by replaying active match history from
-`1500` within the selected scope (omitting players with zero active matches in
-scope), `level`, `offense_level`, and `defense_level` are whole-number
-integers, and TrueSkill-only `*_mu`/`*_sigma` fields are omitted. Invalid
-`scope` or `system` returns `400`.
+`1500` across all active history. Only `scope=all` is accepted for Elo
+leaderboards; bounded Elo scopes return `400` on both public and protected
+routes. Players with no active matches are omitted. Elo rows have integer
+`level`, `offense_level`, and `defense_level`, plus `match_count` (active
+all-time singles and doubles matches) and Boolean `qualified`. Provisional
+rows have null `position` and `rank`; qualified ranks and tie labels exclude
+them. The limit applies to the combined list, with qualified players first.
+TrueSkill-only `*_mu`/`*_sigma` fields are omitted. Invalid `scope` or `system`
+returns `400`.
 
 ### `GET /api/players`
 
@@ -342,6 +363,8 @@ period) alongside `games`, `wins`, `win_rate`, `streak`, `recent_form_5`, and
 `last_match`. Under `system=elo`, `recent_matches`
 deltas and `trend` report rounded whole-number all-time Elo deltas for matches
 in the selected scope (`0` for the unplayed role in doubles).
+Elo profiles also include current all-time `match_count` and `qualified`, even
+when their displayed matches and deltas are period-filtered.
 
 ### `GET /api/player/<name>/history`
 
