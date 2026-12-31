@@ -520,6 +520,14 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
       const heading = node('h4', `Group ${label} standings`);
       if (hasDecider) {
         heading.append(node('span', 'Pending Decider', 'tg-badge tg-badge--decider'));
+      } else {
+        heading.append(
+          node(
+            'span',
+            view.knockout_stage ? `Top ${view.qualifiers} advance` : '1st place wins',
+            'tg-section-note',
+          ),
+        );
       }
       section.append(heading);
 
@@ -640,7 +648,7 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
       item.append(left);
       const level = teams.get(teamId)?.average_level;
       if (level !== null && level !== undefined) {
-        item.append(node('span', `Lvl ${level.toFixed(1)}`, 'tg-level-pill'));
+        item.append(node('span', `Lvl ${level.toFixed(2)}`, 'tg-level-pill'));
       }
       list.append(item);
     });

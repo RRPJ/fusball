@@ -1,3 +1,24 @@
+{% macro fixture_card(fixture, team_names, extra_class='') %}
+<article class='tg-fixture{% if extra_class %} {{ extra_class }}{% endif %} tg-fixture--{{ fixture.state }}'>
+  <div class='tg-fixture-head'>
+    <span class='tg-fixture-label'>{{ fixture.label }}</span>
+    <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
+  </div>
+  <div class='tg-match-teams'>
+    <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
+      <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
+      <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
+    </div>
+    <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
+      <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
+      <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
+    </div>
+  </div>
+  {% if fixture.score %}
+  <div class='tg-match-score-line'>{{ fixture.score | join(' - ') }}</div>
+  {% endif %}
+</article>
+{% endmacro %}
 <!doctype html>
 <html lang='en'>
 <head>
@@ -63,7 +84,7 @@
             <span class='tg-champion-name'>{{ team_names[tournament.champion] }}</span>
           </div>
           {% if team_levels.get(tournament.champion) is not none %}
-          <span class='tg-level-pill'>Lvl {{ '%.1f' | format(team_levels[tournament.champion]) }}</span>
+          <span class='tg-level-pill'>Lvl {{ '%.2f' | format(team_levels[tournament.champion]) }}</span>
           {% endif %}
         </div>
         {% elif tournament.status == 'cancelled' %}
@@ -153,25 +174,7 @@
         <p class='tg-decider-note'>Decider scores resolve a group tie without changing original group totals.</p>
         <div class='tg-fixtures-grid'>
           {% for fixture in decider_fixtures %}
-          <article class='tg-fixture tg-fixture--decider tg-fixture--{{ fixture.state }}'>
-            <div class='tg-fixture-head'>
-              <span class='tg-fixture-label'>{{ fixture.label }}</span>
-              <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
-            </div>
-            <div class='tg-match-teams'>
-              <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
-                <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
-                <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
-              </div>
-              <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
-                <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
-                <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
-              </div>
-            </div>
-            {% if fixture.score %}
-            <div class='tg-match-score-line'>Final: {{ fixture.score | join(' - ') }}</div>
-            {% endif %}
-          </article>
+            {{ fixture_card(fixture, team_names, 'tg-fixture--decider') }}
           {% endfor %}
         </div>
       </section>
@@ -196,57 +199,13 @@
           <div class='tg-bracket-round{% if size == 1 %} tg-bracket-round--final{% endif %}'>
             <h3 class='tg-bracket-round-title'>{{ rname }}</h3>
             <div class='tg-bracket-pairs'>
-              {% if size > 1 %}
-                {% for pair in matches | batch(2) %}
-                <div class='tg-bracket-pair'>
-                  {% for fixture in pair %}
-                  <article class='tg-fixture tg-bracket-match tg-fixture--{{ fixture.state }}'>
-                    <div class='tg-fixture-head'>
-                      <span class='tg-fixture-label'>{{ fixture.label }}</span>
-                      <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
-                    </div>
-                    <div class='tg-match-teams'>
-                      <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
-                        <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
-                        <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
-                      </div>
-                      <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
-                        <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
-                        <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
-                      </div>
-                    </div>
-                    {% if fixture.score %}
-                    <div class='tg-match-score-line'>{{ fixture.score | join(' - ') }}</div>
-                    {% endif %}
-                  </article>
-                  {% endfor %}
-                </div>
+              {% for pair in matches | batch(2) %}
+              <div class='tg-bracket-pair'>
+                {% for fixture in pair %}
+                  {{ fixture_card(fixture, team_names, 'tg-bracket-match') }}
                 {% endfor %}
-              {% else %}
-                {% for fixture in matches %}
-                <div class='tg-bracket-pair'>
-                  <article class='tg-fixture tg-bracket-match tg-fixture--{{ fixture.state }}'>
-                    <div class='tg-fixture-head'>
-                      <span class='tg-fixture-label'>{{ fixture.label }}</span>
-                      <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
-                    </div>
-                    <div class='tg-match-teams'>
-                      <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
-                        <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
-                        <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
-                      </div>
-                      <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
-                        <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
-                        <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
-                      </div>
-                    </div>
-                    {% if fixture.score %}
-                    <div class='tg-match-score-line'>{{ fixture.score | join(' - ') }}</div>
-                    {% endif %}
-                  </article>
-                </div>
-                {% endfor %}
-              {% endif %}
+              </div>
+              {% endfor %}
             </div>
           </div>
           {% endfor %}
@@ -284,25 +243,7 @@
         </div>
         <div class='tg-fixtures-grid'>
           {% for fixture in group_fixtures %}
-          <article class='tg-fixture tg-fixture--{{ fixture.state }}'>
-            <div class='tg-fixture-head'>
-              <span class='tg-fixture-label'>{{ fixture.label }}</span>
-              <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
-            </div>
-            <div class='tg-match-teams'>
-              <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
-                <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
-                <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
-              </div>
-              <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
-                <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
-                <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
-              </div>
-            </div>
-            {% if fixture.score %}
-            <div class='tg-match-score-line'>{{ fixture.score | join(' - ') }}</div>
-            {% endif %}
-          </article>
+            {{ fixture_card(fixture, team_names) }}
           {% endfor %}
         </div>
       </section>
@@ -321,7 +262,7 @@
               <span class='tg-draw-name'>{{ team_names[team_id] }}</span>
             </div>
             {% if team_levels.get(team_id) is not none %}
-            <span class='tg-level-pill'>Lvl {{ '%.1f' | format(team_levels[team_id]) }}</span>
+            <span class='tg-level-pill'>Lvl {{ '%.2f' | format(team_levels[team_id]) }}</span>
             {% endif %}
           </li>
           {% endfor %}

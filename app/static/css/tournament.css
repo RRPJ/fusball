@@ -329,24 +329,6 @@
   }
 }
 
-@media (max-width: 480px) {
-  table.tg-standings-table th,
-  table.tg-standings-table td {
-    padding: 8px 5px;
-    font-size: .8rem;
-  }
-
-  table.tg-standings-table th:first-child,
-  table.tg-standings-table td:first-child {
-    width: 28px;
-  }
-
-  table.tg-standings-table th.tg-col-team,
-  table.tg-standings-table td.tg-col-team {
-    min-width: 96px;
-  }
-}
-
 /* Standings table — mobile safe, overrides public.css fixed layout */
 .tg-table-wrap {
   width: 100%;
@@ -401,6 +383,24 @@ table.tg-standings-table td.tg-col-team {
   min-width: 120px;
   overflow-wrap: break-word;
   word-break: normal;
+}
+
+@media (max-width: 480px) {
+  table.tg-standings-table th,
+  table.tg-standings-table td {
+    padding: 8px 5px;
+    font-size: .8rem;
+  }
+
+  table.tg-standings-table th:first-child,
+  table.tg-standings-table td:first-child {
+    width: 28px;
+  }
+
+  table.tg-standings-table th.tg-col-team,
+  table.tg-standings-table td.tg-col-team {
+    min-width: 96px;
+  }
 }
 
 table.tg-standings-table th:last-child,

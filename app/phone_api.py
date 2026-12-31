@@ -106,6 +106,7 @@ def _compute_asset_version(app: Flask) -> str:
         "css/phone-gazette.css",
         "css/public.css",
         "css/stats.css",
+        "css/tournament.css",
         "js/login.js",
         "js/phone.js",
         "js/public.js",

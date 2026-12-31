@@ -46,7 +46,9 @@ The phone UI is not embedded in Python:
   zero-dependency interactive SVG charts.
 - `app/templates/phone.html` renders `/phone`.
 - `app/templates/tournament.html` renders the public spectator page at
-  `/tournaments/<id>`. The phone tournament panel uses `app/static/js/tournaments.js`.
+  `/tournaments/<id>`. The shared Matchday Gazette tournament styles live in
+  `app/static/css/tournament.css`, and the phone tournament panel uses
+  `app/static/js/tournaments.js`.
 - `app/templates/login.html` renders `/login` in strict Clerk mode.
 - `app/static/css/public.css` styles the public leaderboard and profiles;
   `app/static/css/phone.css` styles the phone and sign-in interfaces.
