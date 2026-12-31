@@ -45,6 +45,8 @@ The phone UI is not embedded in Python:
   `app/static/js/stats.js` render the public **Stats** page at `/stats` with
   zero-dependency interactive SVG charts.
 - `app/templates/phone.html` renders `/phone`.
+- `app/templates/tournament.html` renders the public spectator page at
+  `/tournaments/<id>`. The phone tournament panel uses `app/static/js/tournaments.js`.
 - `app/templates/login.html` renders `/login` in strict Clerk mode.
 - `app/static/css/public.css` styles the public leaderboard and profiles;
   `app/static/css/phone.css` styles the phone and sign-in interfaces.
@@ -65,6 +67,8 @@ Routes under `app/blueprints/` are registered by `create_app()`:
   rating history.
 - `write.py`: presence changes, lineup helpers, player creation, and match
   submission.
+- `tournaments.py`: setup, draw confirmation, cancellation, fixture scoring,
+  and spectator views.
 - `admin.py`: admin match listing, void/restore lifecycle corrections, and player deletion.
 
 Each module exposes a `create_<name>_blueprint(ctx)` factory. The shared
@@ -117,6 +121,7 @@ checksummed migrations under `scripts/sql/migrations/` create and evolve:
 - `match_events` and `rating_baselines`
 - `player_events`
 - `player_presence`
+- `tournaments`
 - `schema_migrations`
 
 Active history drives rankings and analytics. Match records have `active` or
@@ -138,6 +143,7 @@ Without `DATABASE_URL`, local state is stored in the configured data directory:
 - `recentplayers*`: recent-player ordering
 - `match_history*`: structured match records
 - `match_events*`, `player_events*`, and `rating_baselines*`: lifecycle and deletion audit/replay state
+- `tournaments*`: draw previews and confirmed tournament definitions
 - `logfile.log`: legacy text audit/debug trail
 
 Local presence is intentionally an in-process set owned by the store instance
@@ -177,6 +183,14 @@ also use a 60-second process-local signature check as an accidental-repeat
 fallback. Supplied keys are checked against local history, but the file lock
 and in-memory duplicate tracker are local-process mechanisms rather than
 hosted concurrency guarantees.
+
+Tournament definitions keep the confirmed draw immutable. Fixture results are
+linked from canonical history, not copied into a tournament score table.
+Standings, Deciders, bracket eligibility, and the champion are projected from
+active matches. Tournament writes use the same local or hosted rating-write
+lock as league writes; Neon also enforces one active result per fixture with a
+partial unique index. Lifecycle corrections use fixture dependencies from
+that same projection.
 
 ## Readiness
 

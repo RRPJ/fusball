@@ -164,6 +164,8 @@ def create_admin_blueprint(ctx: PhoneApiContext) -> Blueprint:
             preview = store.preview_player_deletion(normalized)
         except KeyError:
             return jsonify({"error": "player not found"}), 404
+        except LifecycleConflict as exc:
+            return jsonify({"error": str(exc)}), 409
         except ReplayParityError as exc:
             return jsonify({"error": str(exc)}), 409
         return jsonify(preview)

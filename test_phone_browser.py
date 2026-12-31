@@ -27,6 +27,41 @@ from services.phone_write_store import ShelveWriteStore  # noqa: E402
 
 
 class PhoneBrowserTests(unittest.TestCase):
+    def test_operator_confirms_and_scores_tournament_with_public_spectator_page(self) -> None:
+        browser = require_browser(self)
+        with TemporaryDirectory(prefix="fusball-tournament-") as directory:
+            db_dir = Path(directory)
+            store = ShelveWriteStore(db_dir)
+            for name in ("alice", "bob", "chris", "david"):
+                store.add_player(name)
+            app = create_app(db_dir=db_dir, operator_token="test-token", write_store=store)
+
+            @app.after_request
+            def inject_browser_test(response):
+                if request.path == "/phone":
+                    script = (ROOT / "tests" / "phone_tournaments.js").read_text(encoding="utf-8")
+                    response.set_data(
+                        response.get_data(as_text=True).replace(
+                            "</body>", f"<script>{script}</script></body>"
+                        )
+                    )
+                return response
+
+            server = make_quiet_server(app)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = run_headless_dom_dump(
+                    f"http://127.0.0.1:{server.server_port}/phone",
+                    browser=browser,
+                    virtual_time_budget_ms=15000,
+                )
+                assert_browser_test_passed(self, result)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_colliding_display_names_keep_separate_phone_profiles_and_stats(self) -> None:
         import shelve
 

@@ -19,8 +19,9 @@ This separates identity from application policy. A user can be disabled or
 have their role changed without rotating a credential shared by every
 operator.
 
-The home page, static assets, `GET /api/health`, and the dedicated
-`/api/public/` leaderboard, stats, and profile endpoints are public in every
+The home page, static assets, confirmed tournament spectator pages,
+`GET /api/health`, and the dedicated `/api/public/` leaderboard, stats,
+profile, and tournament endpoints are public in every
 mode, including installations with read PINs. These endpoints expose names,
 standings, match participants, scores, and rating changes, but not internal
 rating means or uncertainties. No-index directives are advisory, not access
@@ -40,7 +41,7 @@ is restricted to a local path.
 | Role | Permissions |
 | --- | --- |
 | `reader` | Leaderboard, player, history, profile, stats, presence, and odds reads |
-| `operator` | All reader permissions plus player creation, presence changes, lineup helpers, and match submission |
+| `operator` | All reader permissions plus player creation, presence changes, lineup helpers, match submission, and tournament operation |
 | `admin` | All operator permissions plus match listing, void, restore, and player deletion |
 
 There is no role-administration API. Provisioning and role changes are

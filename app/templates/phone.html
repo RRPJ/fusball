@@ -38,6 +38,7 @@
           <button id='stepBtn4' type='button'>Confirm</button>
       </nav>
       <button id='adminNavBtn' class='btn small' type='button' style='display:none; margin-top:8px;'>Admin</button>
+      <button id='tournamentNavBtn' class='btn small' type='button' {% if auth_mode == 'clerk' %}hidden{% endif %}>Tournaments</button>
     </header>
 
     <div id='appContent'{% if auth_mode == 'clerk' %} style='display:none;'{% endif %}>
@@ -151,6 +152,56 @@
       </div>
     </section>
 
+    <section id='tournamentsSection' class='section' aria-labelledby='tournamentsHeading'>
+      <div class='gazette-section-heading'>
+        <div><div class='gazette-eyebrow'>Doubles competition</div><h2 id='tournamentsHeading'>Tournaments</h2></div>
+        <button id='tournamentExitBtn' type='button' class='btn small'>Match entry</button>
+      </div>
+      <div id='tournamentStatus' class='status' role='status'></div>
+      <div id='tournamentWorkspace'>
+        <div id='tournamentHome'>
+          <div class='row'>
+            <h3>Confirmed tournaments</h3>
+            <button id='tournamentRefreshBtn' class='btn small' type='button'>Refresh tournaments</button>
+          </div>
+          <ul id='tournamentList'></ul>
+          <form id='tournamentSetup' class='tournament-form' hidden>
+            <h3>Set up a tournament</h3>
+            <fieldset>
+              <legend>Select 4 to 16 players (even count)</legend>
+              <div id='tournamentPlayers' class='tournament-players'></div>
+            </fieldset>
+            <div class='row'>
+              <label>Pairing
+                <select id='tournamentPairing'>
+                  <option value='balanced'>Strength-balanced</option>
+                  <option value='chosen'>Chosen pairs</option>
+                </select>
+              </label>
+              <label>Placement
+                <select id='tournamentPlacement'>
+                  <option value='random'>Random</option>
+                  <option value='seeded'>Strength-seeded</option>
+                </select>
+              </label>
+            </div>
+            <div id='tournamentPairs' class='tournament-form' hidden></div>
+            <fieldset>
+              <legend>Stages</legend>
+              <label><input id='tournamentGroup' type='checkbox'> Group stage</label>
+              <label><input id='tournamentKnockout' type='checkbox'> Knockout stage</label>
+              <label id='tournamentQualifiersLabel' hidden>Qualifiers per group
+                <select id='tournamentQualifiers'></select>
+              </label>
+              <p id='tournamentFormats' class='muted' aria-live='polite'></p>
+            </fieldset>
+            <button id='tournamentPreviewBtn' class='btn primary' type='submit' disabled>Preview draw</button>
+          </form>
+        </div>
+        <div id='tournamentDetail' hidden></div>
+      </div>
+    </section>
+
     <section id='adminMatchesSection' class='section'>
       <div class='gazette-section-heading'>
         <div><div class='gazette-eyebrow'>The record room</div><h2>Admin</h2></div>
@@ -195,6 +246,7 @@
     src="{{ clerk_frontend_api_url }}/npm/@clerk/clerk-js@6/dist/clerk.browser.js"></script>
   {% endif %}
   <script>const AUTH_MODE = '{{ auth_mode }}';</script>
+  <script src="{{ url_for('static', filename='js/tournaments.js') }}?v={{ asset_version }}"></script>
   <script src="{{ url_for('static', filename='js/phone.js') }}?v={{ asset_version }}"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ from services.domain_models import (
     PlayerRating,
     RatingPayload,
     RatingSystem,
+    TournamentFixtureRef,
     validate_rating_system,
 )
 from services.elo import (
@@ -60,6 +61,7 @@ def append_match_history(
     source: str,
     actor_subject: str = "legacy:shared-credential",
     idempotency_key: str | None = None,
+    tournament_fixture: TournamentFixtureRef | None = None,
 ) -> str:
     """Append one structured match history record and return its key."""
     path = Path(db_dir)
@@ -93,6 +95,8 @@ def append_match_history(
     }
     if idempotency_key:
         record["idempotency_key"] = idempotency_key
+    if tournament_fixture is not None:
+        record["tournament_fixture"] = tournament_fixture
 
     with shelve.open(str(path / HISTORY_DB_NAME)) as history:
         history[key] = record

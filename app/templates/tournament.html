@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang='en'>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1'>
+  <meta name='robots' content='noindex, nofollow'>
+  <title>Tournament | Fusball</title>
+  <link rel='stylesheet' href="{{ url_for('static', filename='css/public.css') }}?v={{ asset_version }}">
+</head>
+<body>
+  {% set teams = dict() %}
+  {% for team in tournament.teams %}
+    {% set _ = teams.update({team.id: team.players | join(' + ')}) %}
+  {% endfor %}
+  <div class='page'>
+    <header class='masthead'>
+      <a class='brand' href='/'>Fusball <small>Matchday Gazette</small></a>
+      <nav aria-label='Main navigation'><a href='/'>Leaderboard</a> <a href='/stats'>Stats</a></nav>
+    </header>
+    <main>
+      <section class='hero'>
+        <p class='eyebrow'>Doubles competition &bull; Spectator view</p>
+        <h1>Tournament</h1>
+        <p>Status: {{ tournament.status | capitalize }}</p>
+        {% if tournament.champion %}<p><strong>Champion:</strong> {{ teams[tournament.champion] }}</p>{% endif %}
+        {% if tournament.status == 'cancelled' %}<p>Cancelled permanently. No champion was declared.</p>{% endif %}
+        <a href='{{ request.path }}'>Refresh results</a>
+      </section>
+      <section class='standings'>
+        <h2>Teams</h2>
+        <ol>{% for team_id in tournament.placement %}<li>{{ teams[team_id] }}</li>{% endfor %}</ol>
+      </section>
+      {% for group, rows in tournament.groups.items() %}
+      <section class='standings'>
+        <h2>Group {{ group }} standings</h2>
+        {% if tournament.qualifiers %}<p>{{ tournament.qualifiers }} advance.</p>{% endif %}
+        <div class='table-wrap'>
+          <table>
+            <thead><tr><th>Rank</th><th>Team</th><th>Played</th><th>Wins</th><th>Goal difference</th><th>Goals for</th></tr></thead>
+            <tbody>
+              {% for row in rows %}
+              <tr><td>{{ row.rank }}</td><td>{{ teams[row.team] }}</td><td>{{ row.played }}</td><td>{{ row.wins }}</td><td>{{ row.goal_difference }}</td><td>{{ row.goals_for }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endfor %}
+      {% for stage, title in [('group', 'Group stage'), ('decider', 'Deciders'), ('knockout', 'Knockout stage')] %}
+        {% set fixtures = tournament.fixtures | selectattr('stage', 'equalto', stage) | list %}
+        {% if fixtures %}
+        <section class='standings'>
+          <h2>{{ title }}</h2>
+          <ul>
+            {% for fixture in fixtures %}
+            <li><strong>{{ fixture.label }}:</strong> {{ teams.get(fixture.team1, 'To be decided') }} vs {{ teams.get(fixture.team2, 'To be decided') }}{% if fixture.score %} &mdash; {{ fixture.score | join(' - ') }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </section>
+        {% endif %}
+      {% endfor %}
+    </main>
+  </div>
+</body>
+</html>

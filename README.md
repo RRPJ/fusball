@@ -26,6 +26,8 @@ standard.
   `/phone`, and managed sign-in at `/login`
 - Exposes health, leaderboard, player, presence, odds, stats, history, match,
   and correction endpoints under `/api/*`
+- Runs standalone [doubles tournaments](docs/phone-api.md#tournaments) from
+  `/phone`, with rated results and a shareable spectator page
 - Uses Neon transactions for hosted mutations; rating and lifecycle writes add
   advisory locking, idempotency, audit events, and deterministic replay
 - Keeps internal doubles arrays offense-first (`[offense, defense]`) while the
@@ -90,7 +92,7 @@ database URLs, Clerk secrets, backup keys, or backup artifacts in the
 repository.
 
 Local shelve state (`playerdb*`, `recentplayers*`, `match_history*`,
-`match_events*`, `player_events*`, `rating_baselines*`, and `logfile.log`) is compatibility
+`match_events*`, `player_events*`, `rating_baselines*`, `tournaments*`, and `logfile.log`) is compatibility
 data. Back it up before local persistence or migration work:
 
 ```powershell

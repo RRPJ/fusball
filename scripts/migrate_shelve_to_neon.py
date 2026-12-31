@@ -47,6 +47,11 @@ def load_shelve_snapshot(db_dir: Path) -> MigrationSnapshot:
     recent_players: list[str] = []
     history_rows: list[tuple[str, dict[str, Any]]] = []
 
+    if any(db_dir.glob("tournaments*")):
+        with shelve.open(str(db_dir / "tournaments"), flag="r") as tournaments:
+            if any(entry["state"] != "draft" for entry in tournaments.values()):
+                raise ValueError("This importer cannot migrate confirmed shelve tournaments.")
+
     if _player_store_exists(db_dir):
         with shelve.open(str(db_dir / "playerdb")) as playerdb:
             players = {name: playerdb[name] for name in playerdb.keys()}
@@ -62,6 +67,8 @@ def load_shelve_snapshot(db_dir: Path) -> MigrationSnapshot:
             for key in sorted(historydb.keys()):
                 record = historydb[key]
                 if isinstance(record, dict):
+                    if "tournament_fixture" in record:
+                        raise ValueError("This importer cannot migrate shelve tournament matches.")
                     history_rows.append((key, record))
 
     return MigrationSnapshot(
@@ -78,6 +85,10 @@ def _parse_timestamp(value: str) -> datetime:
 
 def apply_snapshot(conn: Any, snapshot: MigrationSnapshot, reset: bool) -> None:
     with conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
+        cur.execute("SELECT 1 FROM tournaments WHERE entry ->> 'state' <> 'draft' LIMIT 1")
+        if cur.fetchone() is not None:
+            raise ValueError("Cannot import into a database containing confirmed tournaments.")
         if reset:
             cur.execute("DELETE FROM recent_players")
             cur.execute("DELETE FROM match_events")

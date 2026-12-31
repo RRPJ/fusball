@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Sequence, overload
+from typing import TYPE_CHECKING, Literal, Sequence, overload
 
 from services.domain_models import (
     EloRating,
@@ -15,7 +15,11 @@ from services.domain_models import (
     MatchWriteResult,
     PlayerRating,
     RatingSystem,
+    TournamentFixtureRef,
 )
+
+if TYPE_CHECKING:
+    from services.tournament_workflow import TournamentAction
 
 
 class LifecycleConflict(ValueError):
@@ -173,6 +177,7 @@ class MatchWriter(ABC):
         source: str,
         actor_subject: str = "legacy:shared-credential",
         idempotency_key: str | None = None,
+        tournament_fixture: TournamentFixtureRef | None = None,
     ) -> MatchWriteResult:
         raise NotImplementedError
 
@@ -227,3 +232,14 @@ class PresenceRepository(ABC):
 
 class BaseWriteStore(PlayerRepository, HistoryRepository, MatchWriter, PresenceRepository):
     """Composite contract retained for the existing phone API composition root."""
+
+    def preview_tournament(self, setup: dict[str, object]) -> dict[str, object]:
+        raise NotImplementedError
+
+    def change_tournament(
+        self, tournament_id: str, action: TournamentAction, actor_subject: str
+    ) -> dict[str, object] | None:
+        raise NotImplementedError
+
+    def tournament_views(self, tournament_id: str | None = None) -> list[dict[str, object]]:
+        raise NotImplementedError
