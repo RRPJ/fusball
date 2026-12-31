@@ -35,6 +35,17 @@ window.addEventListener('load', async () => {
     if (!page.includes('Champion:') || !page.includes('5 - 2') || page.includes('Save result')) {
       throw new Error('read-only public result');
     }
+    const originalFetch = window.fetch;
+    window.fetch = (url, options) => url.startsWith('/api/public/tournaments/')
+      ? Promise.resolve(new Response('{"error":"Test refresh failure"}', { status: 500 }))
+      : originalFetch(url, options);
+    [...byId('tournamentDetail').querySelectorAll('button')]
+      .find(button => button.textContent === 'Refresh results').click();
+    await waitFor(() => byId('tournamentStatus').textContent.includes('Test refresh failure'), 'refresh error');
+    if (byId('tournamentDetail').textContent.includes('Champion:')) throw new Error('stale fixture displayed');
+    window.fetch = originalFetch;
+    byId('tournamentRetryBtn').click();
+    await waitFor(() => byId('tournamentDetail').textContent.includes('Champion:'), 'retry refreshed results');
     document.body.dataset.testResult = 'pass';
   } catch (error) {
     document.body.dataset.testResult = `fail: ${error.message}`;

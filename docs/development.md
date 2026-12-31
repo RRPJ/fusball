@@ -84,6 +84,10 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\run_phone_api_dev.ps1 `
 `sandbox/dev-data`. If no split PIN hashes are present, the launcher can fall
 back to `FUSBALL_PHONE_API_TOKEN`.
 
+Use a fresh sandbox when replacing a snapshot that contains tournaments.
+Tournament definitions, match history, and lifecycle shelves must come from
+the same snapshot.
+
 ## Cloud-Like Local Workflow
 
 Use a disposable Neon database and a Clerk test/development instance. Never

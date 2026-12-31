@@ -522,6 +522,7 @@
       state.offlineReason = nextReason;
       state.lastOfflineAt = Date.now();
       state.lineupVersion += 1;
+      tournamentPanel.invalidate();
       abortInFlightGets();
       document.body.classList.add('offline');
       leaderboardSection.classList.add('active');
@@ -557,6 +558,7 @@
       renderOddsStatus();
       renderLeaderboardFreshness();
       renderLiveStatus();
+      if (tournamentsSection.classList.contains('active')) tournamentPanel.open();
     }
 
     function abortInFlightGets() {
@@ -2058,6 +2060,7 @@
     });
 
     function closeTournamentView() {
+      if (tournamentsSection.classList.contains('active')) tournamentPanel.invalidate();
       tournamentsSection.classList.remove('active');
       tournamentNavBtn.classList.remove('active');
       document.body.classList.remove('tournament-mode');
@@ -2962,6 +2965,8 @@
               }
               activeSessionId = null;
               setAdminVisibility(false);
+              tournamentNavBtn.hidden = false;
+              if (tournamentsSection.classList.contains('active')) setStep(1);
               mountHybridSignedOutUi();
             }
           }

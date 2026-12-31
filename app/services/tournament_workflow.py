@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Literal, TypedDict
 from uuid import uuid4
 
 from services.domain_models import MatchRecord, PlayerRating, TournamentFixtureRef
 from services.store_contracts import LifecycleConflict
 from services.tournaments import (
+    FORMATS,
     Fixture,
     FixtureResult,
     TournamentDraw,
@@ -18,14 +20,12 @@ from services.tournaments import (
 )
 
 TournamentAction = Literal["confirm", "cancel", "discard"]
-DRAFT_LIFETIME = timedelta(hours=24)
 
 
 class TournamentEntry(TypedDict):
     id: str
     draw: TournamentDraw
     state: Literal["draft", "confirmed", "cancelled"]
-    created_at: str
     confirmed_at: str | None
     confirmed_by: str | None
     cancelled_by: str | None
@@ -40,15 +40,10 @@ def new_preview(ratings: dict[str, PlayerRating], setup: dict[str, object]) -> T
         "id": uuid4().hex,
         "draw": prepare_draw(ratings, setup),
         "state": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
         "confirmed_at": None,
         "confirmed_by": None,
         "cancelled_by": None,
     }
-
-
-def draft_cutoff() -> str:
-    return (datetime.now(timezone.utc) - DRAFT_LIFETIME).isoformat()
 
 
 def enrolled(entry: TournamentEntry) -> set[str]:
@@ -95,8 +90,6 @@ def transition(
             return None
         if action != "confirm":
             raise TournamentNotFound(entry["id"])
-        if entry["created_at"] < draft_cutoff():
-            raise LifecycleConflict("This preview expired; draw a new preview.")
         if enrolled(entry) - set(player_names):
             raise LifecycleConflict("A selected player no longer exists; draw a new preview.")
         return {
@@ -186,27 +179,37 @@ def guard_player_deletion(entries: Iterable[TournamentEntry], player_name: str) 
 def tournament_integrity(
     entries: dict[str, TournamentEntry], records: Iterable[MatchRecord], players: set[str]
 ) -> dict[str, object]:
-    invalid_tournaments = {
-        key
-        for key, entry in entries.items()
-        if entry["id"] != key or (entry["state"] != "draft" and enrolled(entry) - players)
-    }
+    valid_entries = {}
+    invalid_tournaments = set()
+    for entry_id, definition in entries.items():
+        if _valid_integrity_entry(entry_id, definition) and (
+            definition["state"] == "draft" or enrolled(definition) <= players
+        ):
+            valid_entries[entry_id] = definition
+        else:
+            invalid_tournaments.add(entry_id)
     invalid_matches = set()
     active_scores: dict[str, dict[str, FixtureResult]] = {}
     active_ids: dict[tuple[str, str], str] = {}
     for record in records:
-        if not (link := record.get("tournament_fixture")):
-            if record["source"] == "tournament":
+        if "tournament_fixture" not in record:
+            if record.get("source") == "tournament":
                 invalid_matches.add(record["id"])
             continue
+        link = record["tournament_fixture"]
+        if not isinstance(link, dict) or not all(
+            isinstance(link.get(field), str) for field in ("tournament_id", "fixture_id")
+        ):
+            invalid_matches.add(record["id"])
+            continue
         tournament_id, fixture_id = link["tournament_id"], link["fixture_id"]
-        entry = entries.get(tournament_id)
-        if entry is None or entry["state"] == "draft" or record["source"] != "tournament":
+        entry = valid_entries.get(tournament_id)
+        if entry is None or entry["state"] == "draft" or record.get("source") != "tournament":
             invalid_matches.add(record["id"])
             continue
         try:
             result = _result(entry["draw"], record)
-        except KeyError:
+        except (KeyError, TypeError):
             invalid_matches.add(record["id"])
             continue
         if record.get("status", "active") != "active":
@@ -218,7 +221,7 @@ def tournament_integrity(
         active_scores.setdefault(tournament_id, {})[fixture_id] = result
 
     for tournament_id, scores in active_scores.items():
-        projection = project_tournament(entries[tournament_id]["draw"], scores)
+        projection = project_tournament(valid_entries[tournament_id]["draw"], scores)
         for fixture_id in scores:
             fixture = projection.fixtures.get(fixture_id)
             if fixture is None or fixture.score is None:
@@ -229,6 +232,55 @@ def tournament_integrity(
         "mismatched_tournament_ids": sorted(invalid_tournaments),
         "mismatched_match_ids": sorted(invalid_matches),
     }
+
+
+def _valid_integrity_entry(key: str, entry: object) -> bool:
+    if not isinstance(entry, dict) or entry.get("id") != key:
+        return False
+    state = entry.get("state")
+    if state not in ("draft", "confirmed", "cancelled"):
+        return False
+    draw = entry.get("draw")
+    if not isinstance(draw, dict):
+        return False
+    teams, placement = draw.get("teams"), draw.get("placement")
+    group, knockout, qualifiers = (
+        draw.get(k) for k in ("group_stage", "knockout_stage", "qualifiers")
+    )
+    if not isinstance(teams, list) or not isinstance(placement, list):
+        return False
+    format_rules = FORMATS.get(len(teams))
+    if (
+        not format_rules
+        or type(group) is not bool
+        or type(knockout) is not bool
+        or type(qualifiers) is not int
+    ):
+        return False
+    group_only, knockout_only, combined = format_rules
+    if group and knockout:
+        if qualifiers not in combined:
+            return False
+    elif qualifiers != 0 or not ((group and group_only) or (knockout and knockout_only)):
+        return False
+    ids, roster = [], []
+    for team in teams:
+        if not isinstance(team, dict) or type(team.get("id")) is not int:
+            return False
+        names = team.get("players")
+        if (
+            not isinstance(names, list)
+            or len(names) != 2
+            or not all(isinstance(n, str) for n in names)
+        ):
+            return False
+        ids.append(team["id"])
+        roster.extend(names)
+    return (
+        len(set(roster)) == len(roster)
+        and all(type(team) is int for team in placement)
+        and sorted(ids) == sorted(placement) == list(range(1, len(teams) + 1))
+    )
 
 
 def _fixture_label(fixture: Fixture) -> str:
@@ -242,18 +294,25 @@ def _fixture_label(fixture: Fixture) -> str:
     return f"{'Semifinal' if first == '2' else 'Quarterfinal'} {second}"
 
 
-def tournament_view(entry: TournamentEntry, records: Iterable[MatchRecord]) -> dict[str, object]:
+def tournament_view(
+    entry: TournamentEntry, records: Iterable[MatchRecord], *, summary: bool = False
+) -> dict[str, object]:
     draw = entry["draw"]
     projected = project_tournament(draw, _scores(entry, records))
     state = entry["state"]
     champion = None if state == "cancelled" else projected.champion
     status = state if state != "confirmed" else ("completed" if champion else "ongoing")
-    return {
+    view: dict[str, object] = {
         "id": entry["id"],
         "confirmed_at": entry["confirmed_at"],
         "status": status,
-        "champion": champion,
         "teams": [{"id": team["id"], "players": team["players"]} for team in draw["teams"]],
+    }
+    if summary:
+        return view
+    return {
+        **view,
+        "champion": champion,
         "placement": draw["placement"],
         "group_stage": draw["group_stage"],
         "knockout_stage": draw["knockout_stage"],
@@ -271,3 +330,17 @@ def tournament_view(entry: TournamentEntry, records: Iterable[MatchRecord]) -> d
             for fixture in projected.fixtures.values()
         ],
     }
+
+
+def project_tournament_views(
+    entries: Iterable[TournamentEntry], records: Iterable[MatchRecord], *, summary: bool
+) -> list[dict[str, object]]:
+    by_id: dict[str, list[MatchRecord]] = defaultdict(list)
+    for record in records:
+        if link := record.get("tournament_fixture"):
+            by_id[link["tournament_id"]].append(record)
+    return [
+        tournament_view(entry, by_id[entry["id"]], summary=summary)
+        for entry in sorted(entries, key=lambda item: item["confirmed_at"] or "", reverse=True)
+        if entry["state"] != "draft"
+    ]

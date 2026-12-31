@@ -60,6 +60,7 @@ from services.neon_data_safety import check_neon_readiness
 from services.store_contracts import (
     BaseWriteStore,
     LifecycleConflict,
+    MatchIdempotencyMismatch,
     ReplayParityError,
     WriteStoreConfig,
 )
@@ -67,10 +68,10 @@ from services.tournament_workflow import (
     TournamentAction,
     TournamentEntry,
     TournamentNotFound,
-    draft_cutoff,
     guard_correction,
     guard_player_deletion,
     new_preview,
+    project_tournament_views,
     require_scoreable,
     tournament_view,
     transition,
@@ -508,7 +509,7 @@ class ShelveWriteStore(BaseWriteStore):
                             or int(record["score2"]) != score2
                             or record.get("tournament_fixture") != tournament_fixture
                         ):
-                            raise LifecycleConflict(
+                            raise MatchIdempotencyMismatch(
                                 "idempotency key was already used for another match"
                             )
                         return {
@@ -536,15 +537,15 @@ class ShelveWriteStore(BaseWriteStore):
                 team2,
             )
 
-        with shelve.open(str(db_path)) as players:
-            before_ratings = {name: players[name] for team in (team1, team2) for name in team}
-            updated = calculate_rating_update(players, team1, team2, score1, score2)
-            for name in team1 + team2:
-                players[name] = updated[name]
-            after_ratings = {name: players[name] for team in (team1, team2) for name in team}
-
+        before_ratings: dict[str, PlayerRating] = {}
         match_id = None
         try:
+            with shelve.open(str(db_path)) as players:
+                before_ratings = {name: players[name] for name in team1 + team2}
+                updated = calculate_rating_update(players, team1, team2, score1, score2)
+                for name in team1 + team2:
+                    players[name] = updated[name]
+                after_ratings = {name: players[name] for name in team1 + team2}
             append_match_log(
                 str(logfile_path),
                 team1,
@@ -581,9 +582,10 @@ class ShelveWriteStore(BaseWriteStore):
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
         except Exception:
-            with shelve.open(str(db_path)) as players:
-                for name, rating in before_ratings.items():
-                    players[name] = rating
+            if before_ratings:
+                with shelve.open(str(db_path)) as players:
+                    for name, rating in before_ratings.items():
+                        players[name] = rating
             if match_id is not None:
                 with shelve.open(str(self.db_dir / "match_history")) as history:
                     del history[match_id]
@@ -622,11 +624,7 @@ class ShelveWriteStore(BaseWriteStore):
     def preview_tournament(self, setup: dict[str, object]) -> dict[str, object]:
         ratings = self._read_all_players() if self._playerdb_exists() else {}
         entry = new_preview(ratings, setup)
-        cutoff = draft_cutoff()
         with shelve.open(str(self.db_dir / "tournaments")) as entries:
-            for key, draft in list(entries.items()):
-                if draft["state"] == "draft" and draft["created_at"] < cutoff:
-                    del entries[key]
             entries[entry["id"]] = entry
         return tournament_view(entry, ())
 
@@ -649,12 +647,9 @@ class ShelveWriteStore(BaseWriteStore):
             if tournament_id is None
             else [self._tournament_entry(tournament_id)]
         )
-        records = self._all_history_records().values()
-        return [
-            tournament_view(entry, records)
-            for entry in sorted(entries, key=lambda e: e["confirmed_at"] or "", reverse=True)
-            if entry["state"] != "draft"
-        ]
+        return project_tournament_views(
+            entries, self._all_history_records().values(), summary=tournament_id is None
+        )
 
     def _baseline_ratings(
         self,
@@ -1052,11 +1047,6 @@ class NeonWriteStore(BaseWriteStore):
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
             entry = new_preview(self._transaction_ratings(cur), setup)
             cur.execute(
-                "DELETE FROM tournaments WHERE entry ->> 'state' = 'draft' "
-                "AND entry ->> 'created_at' < %s",
-                (draft_cutoff(),),
-            )
-            cur.execute(
                 "INSERT INTO tournaments (id, entry) VALUES (%s, %s::jsonb)",
                 (entry["id"], json.dumps(entry)),
             )
@@ -1096,7 +1086,7 @@ class NeonWriteStore(BaseWriteStore):
                 entry = self._tournament_entry(cur, tournament_id)
                 entries = [entry] if entry["state"] != "draft" else []
             records = self._tournament_records(cur, [entry["id"] for entry in entries])
-        return [tournament_view(entry, records) for entry in entries]
+        return project_tournament_views(entries, records, summary=tournament_id is None)
 
     @staticmethod
     def _guard_tournament_participant(cur, player_name: str) -> None:
@@ -1692,7 +1682,7 @@ class NeonWriteStore(BaseWriteStore):
                             or int(payload["score2"]) != score2
                             or payload.get("tournament_fixture") != tournament_fixture
                         ):
-                            raise LifecycleConflict(
+                            raise MatchIdempotencyMismatch(
                                 "idempotency key was already used for another match"
                             )
                         return {

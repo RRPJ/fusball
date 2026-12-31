@@ -10,7 +10,16 @@ import trueskill
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "app"
 DEFAULT_TARGET = ROOT / "sandbox" / "dev-data"
-PATTERNS = ["playerdb*", "recentplayers*", "match_history*", "logfile.log"]
+PATTERNS = [
+    "playerdb*",
+    "recentplayers*",
+    "match_history*",
+    "match_events*",
+    "rating_baselines*",
+    "player_events*",
+    "tournaments*",
+    "logfile.log",
+]
 SEED_PLAYERS = ["alice", "bob", "carol", "dave", "eve", "frank", "grace", "heidi"]
 
 
@@ -89,6 +98,16 @@ def main() -> None:
         source_dir = Path(args.source).resolve()
         if not source_dir.exists():
             raise SystemExit(f"Source directory does not exist: {source_dir}")
+        if source_dir == target_dir:
+            raise SystemExit("The sandbox target must differ from the source directory.")
+        if not args.fresh and (
+            any(target_dir.glob("tournaments*"))
+            or (
+                any(source_dir.glob("tournaments*"))
+                and any(any(target_dir.glob(pattern)) for pattern in PATTERNS)
+            )
+        ):
+            raise SystemExit("Use --fresh to replace sandbox data containing tournaments.")
 
         if args.fresh:
             removed = clear_data(target_dir)

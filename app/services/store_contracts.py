@@ -26,6 +26,10 @@ class LifecycleConflict(ValueError):
     pass
 
 
+class MatchIdempotencyMismatch(ValueError):
+    pass
+
+
 class ReplayParityError(RuntimeError):
     pass
 

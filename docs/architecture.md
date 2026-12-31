@@ -238,6 +238,8 @@ that distinction.
 - `app/services/elo.py`: pure positional margin-of-victory Elo calculation and active-history replay
 - `app/services/analytics.py`: pure public **Stats** and 2-player H2H aggregation over active match records
 - `app/services/match_history.py`: history queries and deterministic replay
+- `app/services/tournaments.py`: draw, fixture, standings, Decider, and bracket rules
+- `app/services/tournament_workflow.py`: tournament lifecycle, fixture correction guards, and public views
 - `app/services/match_log.py`: local text log
 - `app/services/phone_write_store.py`: Neon and shelve adapters
 - `app/services/store_contracts.py`: shared persistence interfaces

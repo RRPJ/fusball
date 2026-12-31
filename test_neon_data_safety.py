@@ -45,6 +45,22 @@ def _empty_artifact() -> dict:
 
 
 class NeonDataSafetyTests(unittest.TestCase):
+    def test_malformed_tournament_is_reported_without_losing_the_exportable_row(self) -> None:
+        artifact = _empty_artifact()
+        row = {"id": "damaged-tournament", "entry": {}}
+        artifact["tables"]["tournaments"] = [row]
+        snapshot = {
+            "database": artifact["source"],
+            "migrations": artifact["schema"]["migrations"],
+            "tables": artifact["tables"],
+        }
+        report = integrity_report(snapshot)
+        self.assertFalse(report["ok"])
+        self.assertEqual(
+            report["checks"]["tournaments"]["mismatched_tournament_ids"], ["damaged-tournament"]
+        )
+        self.assertEqual(snapshot["tables"]["tournaments"], [row])
+
     def test_timestamp_checksums_are_timezone_independent(self) -> None:
         utc_value = datetime(2026, 7, 29, 12, 0, tzinfo=timezone.utc)
         local_value = utc_value.astimezone(timezone(timedelta(hours=2)))

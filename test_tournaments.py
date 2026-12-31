@@ -1,7 +1,9 @@
+import shelve
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import trueskill
 
@@ -69,8 +71,25 @@ class TournamentDrawTests(unittest.TestCase):
         self.assertEqual(len(deciders), 3)
         scores.update(
             {
-                fixture.id: FixtureResult(fixture.team1, fixture.team2, (5, 0))
+                fixture.id: FixtureResult(
+                    fixture.team1,
+                    fixture.team2,
+                    (1, 5) if (fixture.team1, fixture.team2) == (1, 3) else (5, 1),
+                )
                 for fixture in deciders
+            }
+        )
+        repeated = project_tournament(draw, scores)
+        self.assertIsNone(repeated.champion)
+        self.assertEqual(repeated.groups, tied.groups)
+        next_round = [
+            f for f in repeated.fixtures.values() if f.stage == "decider" and f.score is None
+        ]
+        self.assertEqual(len(next_round), 3)
+        scores.update(
+            {
+                fixture.id: FixtureResult(fixture.team1, fixture.team2, (5, 0))
+                for fixture in next_round
             }
         )
         resolved = project_tournament(draw, scores)
@@ -270,6 +289,8 @@ class TournamentApiTests(unittest.TestCase):
         self.assertEqual(submission.status_code, 201, submission.get_json())
         retry = self.make_client().post(submit_path, json=result, headers=headers)
         self.assertEqual(retry.get_json(), submission.get_json())
+        mismatched = client.post(submit_path, json={**result, "score2": 2}, headers=headers)
+        self.assertEqual(mismatched.status_code, 400)
         conflict = client.post(
             submit_path, json=result, headers={**headers, "Idempotency-Key": "a-new-result"}
         )
@@ -281,6 +302,35 @@ class TournamentApiTests(unittest.TestCase):
         self.assertNotIn("submitted_by", str(view))
         analytics = client.get("/api/public/analytics").get_json()
         self.assertEqual(analytics["overview"]["total_matches"], 1)
+
+    def test_partial_player_shelf_failure_rolls_back_before_a_fixture_retry(self):
+        draft = self.preview()
+        tournament = draft["id"]
+        path = f"/api/tournaments/{tournament}"
+        self.assertEqual(self.client.post(f"{path}/confirm", headers=self.headers).status_code, 200)
+        store = ShelveWriteStore(self.db_dir)
+        before = store.get_player_ratings(self.names)
+        original_set = shelve.Shelf.__setitem__
+        writes = 0
+
+        def fail_second_write(shelf, key, value):
+            nonlocal writes
+            if key in self.names:
+                writes += 1
+                if writes == 2:
+                    raise OSError("test interrupted player shelf write")
+            return original_set(shelf, key, value)
+
+        with patch.object(shelve.Shelf, "__setitem__", fail_second_write):
+            with self.assertLogs("phone_api", level="ERROR"):
+                failed = self.score(tournament, "knockout-1-1", (5, 2), "interrupted")
+        self.assertEqual(failed.status_code, 500)
+        self.assertEqual(store.get_player_ratings(self.names), before)
+        self.assertEqual(self.view(tournament)["status"], "ongoing")
+        self.assertEqual(
+            self.score(tournament, "knockout-1-1", (5, 2), "interrupted").status_code, 201
+        )
+        self.assertEqual(self.view(tournament)["status"], "completed")
 
     def test_semifinal_correction_reseeds_final_without_touching_other_semifinal(self):
         tournament = self.tournament_with_four_teams()

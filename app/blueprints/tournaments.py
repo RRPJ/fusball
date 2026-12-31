@@ -58,13 +58,7 @@ def create_tournaments_blueprint(ctx: PhoneApiContext, asset_version: str) -> Bl
 
     @bp.get("/api/tournaments")
     def tournaments() -> ResponseReturnValue:
-        def list_confirmed(store: BaseWriteStore) -> ResponseReturnValue:
-            fields = ("id", "status", "confirmed_at", "teams")
-            return jsonify(
-                items=[{key: view[key] for key in fields} for view in store.tournament_views()]
-            )
-
-        return run(list_confirmed)
+        return run(lambda store: jsonify(items=store.tournament_views()))
 
     @bp.post("/api/tournaments/preview")
     def preview() -> ResponseReturnValue:

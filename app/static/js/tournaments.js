@@ -10,8 +10,14 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
   const knockout = byId('tournamentKnockout');
   const qualifiers = byId('tournamentQualifiers');
   const status = byId('tournamentStatus');
+  const retry = byId('tournamentRetryBtn');
+  const workspace = byId('tournamentWorkspace');
   let formats = {};
   let pending = false;
+  let actionVersion = 0;
+  let homeVersion = 0;
+  let detailVersion = 0;
+  let activeId = null;
 
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -31,22 +37,46 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
   function setStatus(message, failed = false) {
     status.textContent = message;
     status.classList.toggle('bad', failed);
+    retry.hidden = true;
+    retry.onclick = null;
+  }
+
+  function showError(error, action) {
+    setStatus(error.message, true);
+    retry.hidden = false;
+    retry.onclick = () => run(action);
   }
 
   async function run(action) {
     if (pending) return;
+    const version = ++actionVersion;
+    const current = () => version === actionVersion;
     pending = true;
-    const workspace = byId('tournamentWorkspace');
     workspace.inert = true;
     setStatus('');
     try {
-      await action();
+      await action(current);
     } catch (error) {
-      setStatus(error.message, true);
+      if (current()) showError(error, action);
     } finally {
-      pending = false;
-      workspace.inert = false;
+      if (current()) {
+        pending = false;
+        workspace.inert = false;
+      }
     }
+  }
+
+  function invalidate() {
+    actionVersion += 1;
+    homeVersion += 1;
+    detailVersion += 1;
+    pending = false;
+    workspace.inert = false;
+    setup.hidden = true;
+    byId('tournamentList').replaceChildren();
+    detail.hidden = true;
+    detail.replaceChildren();
+    setStatus('');
   }
 
   async function request(url, options = {}) {
@@ -124,9 +154,28 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
   }
 
   async function openHome() {
+    const version = ++homeVersion;
+    detailVersion += 1;
+    activeId = null;
     detail.hidden = true;
+    detail.replaceChildren();
     home.hidden = false;
-    const options = await request('/api/tournaments/setup', { writeAccess: true });
+    const list = byId('tournamentList');
+    let options;
+    let items;
+    try {
+      options = await request('/api/tournaments/setup', { writeAccess: true });
+      if (version !== homeVersion) return;
+      ({ items } = await request('/api/tournaments', { writeAccess: true }));
+    } catch (error) {
+      if (version === homeVersion) {
+        setup.hidden = true;
+        list.replaceChildren();
+        showError(error, openHome);
+      }
+      return;
+    }
+    if (version !== homeVersion) return;
     const checked = selectedNames();
     formats = options.formats;
     roster.replaceChildren();
@@ -141,8 +190,6 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
     }
     setup.hidden = false;
     updateSetup(true);
-    const { items } = await request('/api/tournaments', { writeAccess: true });
-    const list = byId('tournamentList');
     list.replaceChildren();
     if (!items.length) list.append(node('li', 'No confirmed tournaments yet.'));
     for (const item of items) {
@@ -178,7 +225,7 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
     row.append(form);
     form.addEventListener('submit', event => {
       event.preventDefault();
-      run(async () => {
+      run(async current => {
         const lineup = (team, offense) => [offense, teams.get(team).players.find(name => name !== offense)];
         const payload = {
           team1: lineup(fixture.team1, one.select.value),
@@ -192,10 +239,11 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
           signature = nextSignature;
         }
         await post(`/api/tournaments/${view.id}/fixtures/${fixture.id}/result`, payload, key);
-        save.disabled = true;
         const rated = onRatedMatch();
-        await resume(view.id);
-        setStatus('Result saved and rated.');
+        if (current()) {
+          save.disabled = true;
+          if (await resume(view.id) && current()) setStatus('Result saved and rated.');
+        }
         await rated;
       });
     });
@@ -205,6 +253,7 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
     home.hidden = true;
     detail.hidden = false;
     const draft = view.status === 'draft';
+    activeId = draft ? null : view.id;
     const teams = new Map(view.teams.map(team => [team.id, team]));
     const teamName = id => teams.get(id)?.players.join(' + ') || 'To be decided';
     detail.replaceChildren(
@@ -214,13 +263,17 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
     if (draft) {
       detail.append(node('p', 'Confirm to lock these teams, placements, and stages.'));
       detail.append(
-        button('Confirm tournament', async () => {
-          render(await post(`/api/tournaments/${view.id}/confirm`, {}));
+        button('Confirm tournament', async current => {
+          const confirmed = await post(`/api/tournaments/${view.id}/confirm`, {});
+          if (current()) render(confirmed);
         }, 'confirmTournamentBtn'),
-        button('Back to setup (discard preview)', async () => {
+        button('Back to setup (discard preview)', async current => {
           await request(`/api/tournaments/${view.id}/preview`, { method: 'DELETE' });
-          detail.hidden = true;
-          home.hidden = false;
+          if (current()) {
+            detail.hidden = true;
+            detail.replaceChildren();
+            home.hidden = false;
+          }
         }),
       );
     } else {
@@ -230,9 +283,10 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
       const links = node('div', undefined, 'row');
       links.append(link, button('Refresh results', () => resume(view.id)), button('Back to tournaments', openHome));
       if (view.status === 'ongoing') {
-        links.append(button('Cancel tournament', async () => {
+        links.append(button('Cancel tournament', async current => {
           if (!window.confirm('Cancel permanently? Existing results will stay rated and no winner will be declared.')) return;
-          render(await post(`/api/tournaments/${view.id}/cancel`, { confirm: true }));
+          const cancelled = await post(`/api/tournaments/${view.id}/cancel`, { confirm: true });
+          if (current()) render(cancelled);
         }));
       }
       detail.append(links);
@@ -269,7 +323,22 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
   }
 
   async function resume(id) {
-    render(await request(`/api/public/tournaments/${id}`));
+    const version = ++detailVersion;
+    homeVersion += 1;
+    activeId = id;
+    detail.hidden = true;
+    detail.replaceChildren();
+    home.hidden = true;
+    try {
+      const view = await request(`/api/public/tournaments/${id}`);
+      if (version !== detailVersion) return false;
+      if (view.id !== id) throw new Error('The server returned a different tournament.');
+      render(view);
+      return true;
+    } catch (error) {
+      if (version === detailVersion) showError(error, () => resume(id));
+      return false;
+    }
   }
 
   roster.addEventListener('change', () => updateSetup(true));
@@ -279,11 +348,11 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
   byId('tournamentRefreshBtn').addEventListener('click', () => run(openHome));
   setup.addEventListener('submit', event => {
     event.preventDefault();
-    run(async () => {
+    run(async current => {
       const chosen = [...pairs.querySelectorAll('select')].map(select => select.value);
       const manualPairs = [];
       for (let i = 0; i < chosen.length; i += 2) manualPairs.push(chosen.slice(i, i + 2));
-      render(await post('/api/tournaments/preview', {
+      const draft = await post('/api/tournaments/preview', {
         players: selectedNames(),
         pairing: pairing.value,
         pairs: manualPairs,
@@ -291,8 +360,12 @@ window.attachTournamentPanel = function (apiFetch, makeKey, onRatedMatch) {
         group_stage: group.checked,
         knockout_stage: knockout.checked,
         qualifiers: Number(qualifiers.value),
-      }));
+      });
+      if (current()) render(draft);
     });
   });
-  return { open: () => { if (detail.hidden) run(openHome); } };
+  return {
+    open: () => run(activeId ? () => resume(activeId) : openHome),
+    invalidate,
+  };
 };

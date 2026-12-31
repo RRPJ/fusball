@@ -310,7 +310,9 @@ Use this when data corruption or a failed migration is suspected.
 
 1. Stop every phone API process using the target data.
 2. Identify the target backup folder under `backups/<timestamp>/`.
-3. Copy backup artifacts back into the original selected data directory:
+3. Keep the failed directory intact for investigation. Restore into an empty
+   directory, then point the runtime there. Copy these artifacts from the same
+   snapshot; when a shelf is absent, leave it absent:
    - `playerdb*`
    - `recentplayers*`
    - `match_history*` (if present)

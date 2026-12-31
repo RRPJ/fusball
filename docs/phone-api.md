@@ -161,7 +161,7 @@ totals. The group placements seed the knockout bracket without byes.
 | `GET /api/tournaments/setup` | Player identifiers and the allowed formats by team count |
 | `GET /api/tournaments` | Confirmed tournament summaries, newest first |
 | `POST /api/tournaments/preview` | Body: `players`, `pairing` (`balanced` or `chosen`), `pairs` for chosen pairs, `placement` (`random` or `seeded`), Boolean `group_stage` and `knockout_stage`, and `qualifiers` for the combined format |
-| `POST /api/tournaments/<id>/confirm` | Confirm the saved draw without rerolling; previews expire after 24 hours |
+| `POST /api/tournaments/<id>/confirm` | Confirm the saved draw without rerolling |
 | `DELETE /api/tournaments/<id>/preview` | Discard an unconfirmed preview |
 | `POST /api/tournaments/<id>/fixtures/<fixture_id>/result` | Submit a finished doubles result in fixture-side order with an `Idempotency-Key`; team arrays are offense-first |
 | `POST /api/tournaments/<id>/cancel` | Permanently cancel an ongoing tournament with `{"confirm": true}`; does not void results |
