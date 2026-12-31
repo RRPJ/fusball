@@ -473,3 +473,159 @@ class TournamentApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.delete(f"{path}/preview", headers=self.headers).status_code, 409
         )
+
+    def test_view_payload_includes_exposed_levels_spread_summary_and_fixture_metadata(self):
+        from odds import playerLevel
+
+        tournament = self.tournament_with_four_teams(group_stage=True, qualifiers=4)
+        store = ShelveWriteStore(self.db_dir)
+        ratings = store.get_player_ratings(self.names)
+
+        # Verify summary list payload includes fields needed for operator summary cards
+        summaries = self.client.get("/api/tournaments", headers=self.headers).get_json()["items"]
+        self.assertEqual(len(summaries), 1)
+        summary = summaries[0]
+        self.assertEqual(summary["status"], "ongoing")
+        self.assertIsNone(summary["champion"])
+        self.assertTrue(summary["group_stage"])
+        self.assertTrue(summary["knockout_stage"])
+        self.assertEqual(summary["qualifiers"], 4)
+
+        # Verify full view payload includes team average exposed level matching playerLevel
+        view = self.view(tournament)
+        expected_levels = []
+        for team in view["teams"]:
+            p1, p2 = team["players"]
+            expected = round((playerLevel(ratings[p1]) + playerLevel(ratings[p2])) / 2, 2)
+            self.assertEqual(team["average_level"], expected)
+            expected_levels.append(expected)
+        self.assertEqual(
+            view["balance_spread"], round(max(expected_levels) - min(expected_levels), 2)
+        )
+
+        # Verify no raw rating internals leak on public route
+        serialized = str(view).lower()
+        for forbidden in ("_mu", "_sigma", "'strength'", "'mu'", "'sigma'"):
+            self.assertNotIn(forbidden, serialized)
+
+        # Verify additive fixture metadata avoids fragile ID-string parsing
+        group_fixture = next(f for f in view["fixtures"] if f["stage"] == "group")
+        self.assertEqual(group_fixture["state"], "ready")
+        self.assertIsNone(group_fixture["winner"])
+        self.assertEqual(group_fixture["group"], "A")
+        self.assertIsNone(group_fixture["round"])
+        self.assertIsNone(group_fixture["slot"])
+
+        semi_1 = next(f for f in view["fixtures"] if f["id"] == "knockout-2-1")
+        self.assertEqual(semi_1["state"], "waiting")
+        self.assertIsNone(semi_1["group"])
+        self.assertEqual(semi_1["round"], 2)
+        self.assertEqual(semi_1["slot"], 1)
+
+        final = next(f for f in view["fixtures"] if f["id"] == "knockout-1-1")
+        self.assertEqual(final["round"], 1)
+        self.assertEqual(final["slot"], 1)
+
+        # Score one group match and verify completed state & winner
+        scored = self.score(tournament, group_fixture["id"], (5, 2), "meta-score")
+        self.assertEqual(scored.status_code, 201)
+        after = self.view(tournament)
+        after_fixture = next(f for f in after["fixtures"] if f["id"] == group_fixture["id"])
+        self.assertEqual(after_fixture["state"], "completed")
+        self.assertEqual(after_fixture["winner"], group_fixture["team1"])
+
+    def test_view_group_rows_flag_pending_decider_ties_and_advancement(self):
+        tournament = self.tournament_with_four_teams(group_stage=True, qualifiers=4)
+        for a, b in ((1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)):
+            scores = (2, 5) if (a, b) == (2, 4) else (5, 0 if (a, b) == (1, 4) else 2)
+            self.assertEqual(
+                self.score(tournament, f"group-A-{a}-{b}", scores, f"d-{a}-{b}").status_code, 201
+            )
+        tied = self.view(tournament)
+        rows = {row["team"]: row for row in tied["groups"]["A"]}
+        self.assertTrue(rows[1]["advances"])
+        self.assertFalse(rows[1]["needs_decider"])
+        self.assertTrue(rows[2]["needs_decider"])
+        self.assertTrue(rows[2]["tied"])
+        self.assertTrue(rows[3]["needs_decider"])
+        self.assertTrue(rows[3]["tied"])
+        self.assertFalse(rows[2]["advances"])
+        self.assertFalse(rows[3]["advances"])
+
+        decider = next(f for f in tied["fixtures"] if f["stage"] == "decider")
+        self.assertEqual(decider["group"], "A")
+        self.assertEqual(decider["state"], "ready")
+        self.assertEqual(decider["round"], 1)
+        self.assertEqual(
+            self.score(tournament, decider["id"], (5, 2), "d-resolve").status_code, 201
+        )
+        resolved = {row["team"]: row for row in self.view(tournament)["groups"]["A"]}
+        self.assertFalse(resolved[2]["needs_decider"])
+        self.assertFalse(resolved[3]["needs_decider"])
+        self.assertTrue(resolved[2]["advances"])
+        self.assertTrue(resolved[3]["advances"])
+
+    def test_spectator_page_renders_hierarchy_status_bracket_deciders_and_levels(self):
+        # Set up an 8-player (4-team) group + knockout tournament with a pending decider
+        tournament = self.tournament_with_four_teams(group_stage=True, qualifiers=4)
+        for a, b in ((1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)):
+            scores = (2, 5) if (a, b) == (2, 4) else (5, 0 if (a, b) == (1, 4) else 2)
+            self.assertEqual(
+                self.score(tournament, f"group-A-{a}-{b}", scores, f"sp-{a}-{b}").status_code, 201
+            )
+        html = self.client.get(f"/tournaments/{tournament}").get_data(as_text=True)
+        self.assertIn("tournament.css", html)
+        self.assertIn("tg-hero--ongoing", html)
+        self.assertIn("Refresh results", html)
+        self.assertIn("Last updated", html)
+        self.assertIn("Field balance", html)
+        self.assertNotIn("fair", html.lower())
+        # Compact standings headers + Decider indicator + cutoff note
+        self.assertIn("title='Played'", html)
+        self.assertIn("title='Wins'", html)
+        self.assertIn("title='Goal difference'", html)
+        self.assertIn("title='Goals for'", html)
+        self.assertIn("Decider", html)
+        self.assertIn("without changing original group totals", html)
+        # Knockout bracket round grouping & Draw order positioned after competition sections
+        self.assertIn("Semifinals", html)
+        self.assertIn("Final", html)
+        self.assertIn("Draw order", html)
+        self.assertLess(html.index("Group A standings"), html.index("Draw order"))
+        self.assertLess(html.index("Knockout stage"), html.index("Draw order"))
+        # Average exposed level shown without leaking raw internals
+        self.assertIn("Lvl ", html)
+        for forbidden in ("_mu", "_sigma", "strength"):
+            self.assertNotIn(forbidden, html.lower())
+        # Team names displayed consistently as Player A + Player B
+        self.assertIn("alice + bob", html)
+        # Unscored TBD slots must never be highlighted as winners
+        self.assertNotRegex(html, r"tg-team--winner'[^>]*>\s*<span[^>]*>To be decided</span>")
+
+        # Complete decider + knockout -> Completed hero with Champion banner
+        decider = next(f for f in self.view(tournament)["fixtures"] if f["stage"] == "decider")
+        self.assertEqual(self.score(tournament, decider["id"], (5, 2), "sp-dec").status_code, 201)
+        self.assertEqual(self.score(tournament, "knockout-2-1", (5, 1), "sp-s1").status_code, 201)
+        self.assertEqual(self.score(tournament, "knockout-2-2", (5, 3), "sp-s2").status_code, 201)
+        self.assertEqual(self.score(tournament, "knockout-1-1", (5, 4), "sp-fin").status_code, 201)
+        done_html = self.client.get(f"/tournaments/{tournament}").get_data(as_text=True)
+        self.assertIn("tg-hero--completed", done_html)
+        self.assertIn("Champion:", done_html)
+        self.assertIn("tg-team--winner", done_html)
+
+        # Separate cancelled tournament renders muted banner with no champion
+        cancelled = self.preview(
+            pairs=[self.names[i : i + 2] for i in range(0, 8, 2)], placement="seeded"
+        )
+        cid = cancelled["id"]
+        self.client.post(f"/api/tournaments/{cid}/confirm", headers=self.headers)
+        self.client.post(
+            f"/api/tournaments/{cid}/cancel", json={"confirm": True}, headers=self.headers
+        )
+        cancel_html = self.client.get(f"/tournaments/{cid}").get_data(as_text=True)
+        self.assertIn("tg-hero--cancelled", cancel_html)
+        self.assertIn("No champion was declared", cancel_html)
+        self.assertNotIn("Champion:", cancel_html)
+        self.assertNotRegex(
+            cancel_html, r"tg-team--winner'[^>]*>\s*<span[^>]*>To be decided</span>"
+        )

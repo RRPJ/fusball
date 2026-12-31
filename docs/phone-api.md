@@ -159,17 +159,17 @@ totals. The group placements seed the knockout bracket without byes.
 | Endpoint | Contract |
 | --- | --- |
 | `GET /api/tournaments/setup` | Player identifiers and the allowed formats by team count |
-| `GET /api/tournaments` | Confirmed tournament summaries, newest first |
+| `GET /api/tournaments` | Confirmed tournament summaries (`id`, `confirmed_at`, `status`, `champion`, `group_stage`, `knockout_stage`, `qualifiers`, `teams`), newest first |
 | `POST /api/tournaments/preview` | Body: `players`, `pairing` (`balanced` or `chosen`), `pairs` for chosen pairs, `placement` (`random` or `seeded`), Boolean `group_stage` and `knockout_stage`, and `qualifiers` for the combined format |
 | `POST /api/tournaments/<id>/confirm` | Confirm the saved draw without rerolling |
 | `DELETE /api/tournaments/<id>/preview` | Discard an unconfirmed preview |
 | `POST /api/tournaments/<id>/fixtures/<fixture_id>/result` | Submit a finished doubles result in fixture-side order with an `Idempotency-Key`; team arrays are offense-first |
 | `POST /api/tournaments/<id>/cancel` | Permanently cancel an ongoing tournament with `{"confirm": true}`; does not void results |
-| `GET /api/public/tournaments/<id>` | Anonymous view with teams, placement, fixtures and scores, standings, status, and champion; drafts return `404` |
+| `GET /api/public/tournaments/<id>` | Anonymous view with teams (including exposed `average_level`), `balance_spread`, draw order (`placement`), fixtures and scores (including `state`, `winner`, `group`, `round`, `slot`), standings (including `advances`, `tied`, `needs_decider`), status, and champion; drafts return `404` |
 
 Only the last endpoint and the spectator page are public. Tournament
 operation uses the existing write authorization. Public responses omit
-actor, audit, rating snapshot, and idempotency fields. Managed admins use
+raw `*_mu`/`*_sigma`, `strength`, actor, audit, rating snapshot, and idempotency fields. Managed admins use
 the normal match void/restore routes; admin match records linked to a
 tournament include `tournament_fixture` (`tournament_id`, `fixture_id`).
 

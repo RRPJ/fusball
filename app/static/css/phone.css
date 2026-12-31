@@ -326,16 +326,10 @@
     }
     body.offline section[id^='step'], body.offline #tournamentsSection { display: none !important; }
     body.offline #tournamentNavBtn { display: none; }
-    body.tournament-mode:not(.offline) #stickyBar { display: none; }
-    .tournament-form:not([hidden]), .tournament-players { display: grid; gap: .6rem; }
-    .tournament-players {
-      grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-      max-height: 15rem;
-      overflow: auto;
-    }
+    body.tournament-mode:not(.offline) #stickyBar,
+    body.tournament-mode:not(.offline) .progress { display: none; }
+    .tournament-form:not([hidden]) { display: grid; gap: .75rem; }
     .tournament-form fieldset { min-width: 0; }
-    .tournament-form input[type='number'] { width: 4.5rem; }
-    #tournamentsSection button { margin-block: .25rem; }
     body.offline .sticky { display: none; }
     .review-score { font-size: 1.05rem; font-weight: 700; color: var(--accent); margin-top: 6px; }
     .review-quip { margin-top: 8px; color: var(--accent); font-weight: 600; }

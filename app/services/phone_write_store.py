@@ -68,6 +68,7 @@ from services.tournament_workflow import (
     TournamentAction,
     TournamentEntry,
     TournamentNotFound,
+    enrolled,
     guard_correction,
     guard_player_deletion,
     new_preview,
@@ -626,7 +627,7 @@ class ShelveWriteStore(BaseWriteStore):
         entry = new_preview(ratings, setup)
         with shelve.open(str(self.db_dir / "tournaments")) as entries:
             entries[entry["id"]] = entry
-        return tournament_view(entry, ())
+        return tournament_view(entry, (), ratings=ratings)
 
     def change_tournament(
         self, tournament_id: str, action: TournamentAction, actor_subject: str
@@ -639,7 +640,9 @@ class ShelveWriteStore(BaseWriteStore):
                 del entries[tournament_id]
             elif updated != entry:
                 entries[tournament_id] = updated
-        return None if updated is None else tournament_view(updated, records)
+        if updated is None:
+            return None
+        return tournament_view(updated, records, ratings=self._read_all_players())
 
     def tournament_views(self, tournament_id: str | None = None) -> list[dict[str, object]]:
         entries = (
@@ -647,8 +650,12 @@ class ShelveWriteStore(BaseWriteStore):
             if tournament_id is None
             else [self._tournament_entry(tournament_id)]
         )
+        ratings = self._read_all_players() if tournament_id is not None else None
         return project_tournament_views(
-            entries, self._all_history_records().values(), summary=tournament_id is None
+            entries,
+            self._all_history_records().values(),
+            summary=tournament_id is None,
+            ratings=ratings,
         )
 
     def _baseline_ratings(
@@ -1042,15 +1049,30 @@ class NeonWriteStore(BaseWriteStore):
         )
         return self._decode_history_rows(cur.fetchall())
 
+    def _transaction_ratings_for_players(self, cur, names: set[str]) -> dict[str, PlayerRating]:
+        if not names:
+            return {}
+        cur.execute(
+            """
+            SELECT name, offense_mu, offense_sigma, defense_mu, defense_sigma
+            FROM players
+            WHERE name = ANY(%s)
+            ORDER BY name
+            """,
+            (sorted(names),),
+        )
+        return self._ratings_from_rows(cur.fetchall())
+
     def preview_tournament(self, setup: dict[str, object]) -> dict[str, object]:
         with self._connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
-            entry = new_preview(self._transaction_ratings(cur), setup)
+            ratings = self._transaction_ratings(cur)
+            entry = new_preview(ratings, setup)
             cur.execute(
                 "INSERT INTO tournaments (id, entry) VALUES (%s, %s::jsonb)",
                 (entry["id"], json.dumps(entry)),
             )
-        return tournament_view(entry, ())
+        return tournament_view(entry, (), ratings=ratings)
 
     def change_tournament(
         self, tournament_id: str, action: TournamentAction, actor_subject: str
@@ -1071,7 +1093,12 @@ class NeonWriteStore(BaseWriteStore):
                     "UPDATE tournaments SET entry = %s::jsonb WHERE id = %s",
                     (json.dumps(updated), tournament_id),
                 )
-        return None if updated is None else tournament_view(updated, records)
+            ratings = (
+                self._transaction_ratings_for_players(cur, enrolled(updated))
+                if updated is not None
+                else None
+            )
+        return None if updated is None else tournament_view(updated, records, ratings=ratings)
 
     def tournament_views(self, tournament_id: str | None = None) -> list[dict[str, object]]:
         with self._connect() as conn, conn.cursor() as cur:
@@ -1082,11 +1109,19 @@ class NeonWriteStore(BaseWriteStore):
                     "ORDER BY entry ->> 'confirmed_at' DESC, id"
                 )
                 entries: list[TournamentEntry] = [row[0] for row in cur.fetchall()]
+                ratings: dict[str, PlayerRating] | None = None
             else:
                 entry = self._tournament_entry(cur, tournament_id)
                 entries = [entry] if entry["state"] != "draft" else []
+                ratings = (
+                    self._transaction_ratings_for_players(cur, enrolled(entries[0]))
+                    if entries
+                    else None
+                )
             records = self._tournament_records(cur, [entry["id"] for entry in entries])
-        return project_tournament_views(entries, records, summary=tournament_id is None)
+        return project_tournament_views(
+            entries, records, summary=tournament_id is None, ratings=ratings
+        )
 
     @staticmethod
     def _guard_tournament_participant(cur, player_name: str) -> None:

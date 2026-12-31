@@ -3,6 +3,7 @@
     const stepSections = [null, document.getElementById('step1'), document.getElementById('step2'), document.getElementById('step3'), document.getElementById('step4')];
     const leaderboardSection = document.getElementById('leaderboardSection');
     const adminMatchesSection = document.getElementById('adminMatchesSection');
+    const matchEntryNavBtn = document.getElementById('matchEntryNavBtn');
     const adminNavBtn = document.getElementById('adminNavBtn');
     const tournamentNavBtn = document.getElementById('tournamentNavBtn');
     const tournamentsSection = document.getElementById('tournamentsSection');
@@ -1998,6 +1999,7 @@
       closeTournamentView();
       adminMatchesSection.classList.remove('active');
       adminNavBtn.classList.remove('active');
+      matchEntryNavBtn.classList.add('active');
       for (let i = 1; i <= 4; i += 1) {
         stepButtons[i].classList.toggle('active', i === state.step);
         stepSections[i].classList.toggle('active', i === state.step);
@@ -2047,6 +2049,7 @@
       }
       leaderboardSection.classList.remove('active');
       adminMatchesSection.classList.add('active');
+      matchEntryNavBtn.classList.remove('active');
       adminNavBtn.classList.add('active');
       document.getElementById('backBtn').style.visibility = 'visible';
       document.getElementById('nextBtn').style.display = 'none';
@@ -2074,6 +2077,7 @@
       }
       leaderboardSection.classList.remove('active');
       adminMatchesSection.classList.remove('active');
+      matchEntryNavBtn.classList.remove('active');
       adminNavBtn.classList.remove('active');
       tournamentsSection.classList.add('active');
       tournamentNavBtn.classList.add('active');
@@ -2814,6 +2818,7 @@
     stepButtons[2].addEventListener('click', () => setStep(2));
     stepButtons[3].addEventListener('click', () => setStep(3));
     stepButtons[4].addEventListener('click', () => setStep(4));
+    matchEntryNavBtn.addEventListener('click', () => setStep(state.step || 1));
     adminNavBtn.addEventListener('click', showAdminView);
     tournamentNavBtn.addEventListener('click', showTournamentView);
     document.getElementById('tournamentExitBtn').addEventListener('click', () => setStep(1));

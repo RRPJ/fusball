@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Literal, TypedDict
 from uuid import uuid4
+
+from odds import playerLevel
 
 from services.domain_models import MatchRecord, PlayerRating, TournamentFixtureRef
 from services.store_contracts import LifecycleConflict
@@ -294,8 +296,50 @@ def _fixture_label(fixture: Fixture) -> str:
     return f"{'Semifinal' if first == '2' else 'Quarterfinal'} {second}"
 
 
+def _team_average_level(
+    players: list[str], ratings: Mapping[str, PlayerRating] | None
+) -> float | None:
+    if ratings is None or any(player not in ratings for player in players):
+        return None
+    return round(sum(float(playerLevel(ratings[player])) for player in players) / len(players), 2)
+
+
+def _fixture_meta(fixture: Fixture, tournament_status: str) -> dict[str, object]:
+    parts = fixture.id.split("-")
+    group_key: str | None = None
+    round_num: int | None = None
+    slot_num: int | None = None
+    if fixture.stage == "group":
+        group_key = parts[1]
+    elif fixture.stage == "decider":
+        group_key = parts[1]
+        round_num = int(parts[2])
+    elif fixture.stage == "knockout":
+        round_num = int(parts[1])
+        slot_num = int(parts[2])
+    if fixture.score is not None:
+        fixture_state = "completed"
+    elif tournament_status == "cancelled":
+        fixture_state = "cancelled"
+    elif fixture.team1 is not None and fixture.team2 is not None:
+        fixture_state = "ready"
+    else:
+        fixture_state = "waiting"
+    return {
+        "state": fixture_state,
+        "winner": fixture.winner,
+        "group": group_key,
+        "round": round_num,
+        "slot": slot_num,
+    }
+
+
 def tournament_view(
-    entry: TournamentEntry, records: Iterable[MatchRecord], *, summary: bool = False
+    entry: TournamentEntry,
+    records: Iterable[MatchRecord],
+    *,
+    summary: bool = False,
+    ratings: Mapping[str, PlayerRating] | None = None,
 ) -> dict[str, object]:
     draw = entry["draw"]
     projected = project_tournament(draw, _scores(entry, records))
@@ -306,41 +350,92 @@ def tournament_view(
         "id": entry["id"],
         "confirmed_at": entry["confirmed_at"],
         "status": status,
+        "champion": champion,
+        "group_stage": draw["group_stage"],
+        "knockout_stage": draw["knockout_stage"],
+        "qualifiers": draw["qualifiers"],
         "teams": [{"id": team["id"], "players": team["players"]} for team in draw["teams"]],
     }
     if summary:
         return view
+    team_views = [
+        {
+            "id": team["id"],
+            "players": team["players"],
+            "average_level": _team_average_level(team["players"], ratings),
+        }
+        for team in draw["teams"]
+    ]
+    levels = [
+        float(level)
+        for team in team_views
+        if isinstance((level := team["average_level"]), (int, float))
+    ]
+    balance_spread: float | None = (
+        round(max(levels) - min(levels), 2)
+        if team_views and len(levels) == len(team_views)
+        else None
+    )
+    fixture_views = [
+        {
+            "id": fixture.id,
+            "stage": fixture.stage,
+            "label": _fixture_label(fixture),
+            "team1": fixture.team1,
+            "team2": fixture.team2,
+            "score": fixture.score,
+            **_fixture_meta(fixture, status),
+        }
+        for fixture in projected.fixtures.values()
+    ]
+    qualify_count = draw["qualifiers"] if draw["knockout_stage"] else 1
+    pending_decider_teams: dict[str, set[int]] = defaultdict(set)
+    if status != "cancelled":
+        for fixture_view in fixture_views:
+            if fixture_view["stage"] == "decider" and fixture_view["state"] == "ready":
+                group_key = fixture_view["group"]
+                if isinstance(group_key, str):
+                    for side in (fixture_view["team1"], fixture_view["team2"]):
+                        if isinstance(side, int):
+                            pending_decider_teams[group_key].add(side)
+    group_views: dict[str, list[dict[str, object]]] = {}
+    for label, rows in projected.groups.items():
+        rank_counts: dict[int, int] = defaultdict(int)
+        for row in rows:
+            rank_counts[row["rank"]] += 1
+        pending = pending_decider_teams[label]
+        group_views[label] = [
+            {
+                **row,
+                "advances": bool(row["resolved"] and index < qualify_count),
+                "tied": bool(row["played"] > 0 and rank_counts[row["rank"]] > 1),
+                "needs_decider": row["team"] in pending,
+            }
+            for index, row in enumerate(rows)
+        ]
     return {
         **view,
-        "champion": champion,
+        "teams": team_views,
+        "balance_spread": balance_spread,
         "placement": draw["placement"],
-        "group_stage": draw["group_stage"],
-        "knockout_stage": draw["knockout_stage"],
-        "qualifiers": draw["qualifiers"],
-        "groups": projected.groups,
-        "fixtures": [
-            {
-                "id": fixture.id,
-                "stage": fixture.stage,
-                "label": _fixture_label(fixture),
-                "team1": fixture.team1,
-                "team2": fixture.team2,
-                "score": fixture.score,
-            }
-            for fixture in projected.fixtures.values()
-        ],
+        "groups": group_views,
+        "fixtures": fixture_views,
     }
 
 
 def project_tournament_views(
-    entries: Iterable[TournamentEntry], records: Iterable[MatchRecord], *, summary: bool
+    entries: Iterable[TournamentEntry],
+    records: Iterable[MatchRecord],
+    *,
+    summary: bool,
+    ratings: Mapping[str, PlayerRating] | None = None,
 ) -> list[dict[str, object]]:
     by_id: dict[str, list[MatchRecord]] = defaultdict(list)
     for record in records:
         if link := record.get("tournament_fixture"):
             by_id[link["tournament_id"]].append(record)
     return [
-        tournament_view(entry, by_id[entry["id"]], summary=summary)
+        tournament_view(entry, by_id[entry["id"]], summary=summary, ratings=ratings)
         for entry in sorted(entries, key=lambda item: item["confirmed_at"] or "", reverse=True)
         if entry["state"] != "draft"
     ]

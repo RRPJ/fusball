@@ -1,6 +1,7 @@
 """Operator tournament workflow and public spectator reads."""
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, make_response, render_template, request
 from flask.typing import ResponseReturnValue
@@ -136,7 +137,14 @@ def create_tournaments_blueprint(ctx: PhoneApiContext, asset_version: str) -> Bl
     def spectator(tournament_id: str) -> ResponseReturnValue:
         def display(store: BaseWriteStore) -> ResponseReturnValue:
             view = public_view(store, tournament_id)
-            return render_template("tournament.html", tournament=view, asset_version=asset_version)
+            updated_at = datetime.now(timezone.utc)
+            return render_template(
+                "tournament.html",
+                tournament=view,
+                updated_at_iso=updated_at.isoformat(),
+                updated_at_display=updated_at.strftime("%Y-%m-%d %H:%M UTC"),
+                asset_version=asset_version,
+            )
 
         response = make_response(run(display, public=True))
         response.headers["Cache-Control"] = "no-store"

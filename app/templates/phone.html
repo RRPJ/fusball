@@ -6,6 +6,7 @@
   <title>Match entry | Fusball</title>
   <link rel='stylesheet' href="{{ url_for('static', filename='css/phone.css') }}?v={{ asset_version }}" />
   <link rel='stylesheet' href="{{ url_for('static', filename='css/phone-gazette.css') }}?v={{ asset_version }}" />
+  <link rel='stylesheet' href="{{ url_for('static', filename='css/tournament.css') }}?v={{ asset_version }}" />
 </head>
 <body class='phone-page{% if auth_mode == 'clerk' %} strict-auth-pending{% endif %}'>
   <main class='panel'>
@@ -31,14 +32,17 @@
         <div id='clerkUserButton'></div>
         <div id='managedAuthStatus' class='muted'></div>
       </div>
+      <nav class='workspace-nav' aria-label='Workspace navigation'>
+          <button id='matchEntryNavBtn' class='btn small active' type='button'>Match entry</button>
+          <button id='tournamentNavBtn' class='btn small' type='button' {% if auth_mode == 'clerk' %}hidden{% endif %}>Tournaments</button>
+          <button id='adminNavBtn' class='btn small' type='button' style='display:none;'>Admin</button>
+      </nav>
       <nav class='progress' aria-label='Match entry steps'>
           <button id='stepBtn1' type='button' class='active'>Mode</button>
           <button id='stepBtn2' type='button'>Players</button>
           <button id='stepBtn3' type='button'>Score</button>
           <button id='stepBtn4' type='button'>Confirm</button>
       </nav>
-      <button id='adminNavBtn' class='btn small' type='button' style='display:none; margin-top:8px;'>Admin</button>
-      <button id='tournamentNavBtn' class='btn small' type='button' {% if auth_mode == 'clerk' %}hidden{% endif %}>Tournaments</button>
     </header>
 
     <div id='appContent'{% if auth_mode == 'clerk' %} style='display:none;'{% endif %}>
@@ -152,49 +156,56 @@
       </div>
     </section>
 
-    <section id='tournamentsSection' class='section' aria-labelledby='tournamentsHeading'>
+    <section id='tournamentsSection' class='section tg-section' aria-labelledby='tournamentsHeading'>
       <div class='gazette-section-heading'>
         <div><div class='gazette-eyebrow'>Doubles competition</div><h2 id='tournamentsHeading'>Tournaments</h2></div>
         <button id='tournamentExitBtn' type='button' class='btn small'>Match entry</button>
       </div>
-      <div id='tournamentStatus' class='status' role='status'></div>
+      <div id='tournamentStatus' class='status' role='status' aria-live='polite'></div>
       <button id='tournamentRetryBtn' class='btn small' type='button' hidden>Retry</button>
       <div id='tournamentWorkspace'>
         <div id='tournamentHome'>
-          <div class='row'>
-            <h3>Confirmed tournaments</h3>
-            <button id='tournamentRefreshBtn' class='btn small' type='button'>Refresh tournaments</button>
+          <div class='tg-actions-row' style='justify-content:space-between;'>
+            <h3 style='margin:0; font:700 1.1rem Georgia, serif;'>Confirmed tournaments</h3>
+            <button id='tournamentRefreshBtn' class='btn small' type='button'>Refresh list</button>
           </div>
-          <ul id='tournamentList'></ul>
-          <form id='tournamentSetup' class='tournament-form' hidden>
+          <ul id='tournamentList' class='tg-summary-list'></ul>
+          <form id='tournamentSetup' class='tournament-form tg-setup-card' hidden>
             <h3>Set up a tournament</h3>
-            <fieldset>
-              <legend>Select 4 to 16 players (even count)</legend>
-              <div id='tournamentPlayers' class='tournament-players'></div>
+            <fieldset style='border:0; padding:0; margin:0;'>
+              <div class='tg-roster-header'>
+                <legend style='font-weight:700; font-size:.86rem;'>Select 4 to 16 players (even count)</legend>
+                <span id='tournamentRosterCount' class='tg-roster-count' aria-live='polite'>0 selected</span>
+              </div>
+              <input id='tournamentPlayerFilter' class='tg-roster-filter' type='search' placeholder='Filter players by name...' aria-label='Filter players' />
+              <div id='tournamentPlayers' class='tg-roster-grid'></div>
             </fieldset>
             <div class='row'>
-              <label>Pairing
+              <label class='tg-field'>Pairing
                 <select id='tournamentPairing'>
-                  <option value='balanced'>Strength-balanced</option>
+                  <option value='balanced'>Skill-balanced</option>
                   <option value='chosen'>Chosen pairs</option>
                 </select>
               </label>
-              <label>Placement
+              <label class='tg-field'>Draw order
                 <select id='tournamentPlacement'>
                   <option value='random'>Random</option>
-                  <option value='seeded'>Strength-seeded</option>
+                  <option value='seeded'>Skill-seeded</option>
                 </select>
               </label>
             </div>
+            <div id='tournamentPairsStatus' class='tg-pairs-status' aria-live='polite' hidden></div>
             <div id='tournamentPairs' class='tournament-form' hidden></div>
-            <fieldset>
-              <legend>Stages</legend>
-              <label><input id='tournamentGroup' type='checkbox'> Group stage</label>
-              <label><input id='tournamentKnockout' type='checkbox'> Knockout stage</label>
-              <label id='tournamentQualifiersLabel' hidden>Qualifiers per group
+            <fieldset style='border:0; padding:0; margin:0; display:grid; gap:8px;'>
+              <legend style='font-weight:700; font-size:.86rem; margin-bottom:2px;'>Stages</legend>
+              <div class='tg-stage-options'>
+                <label class='tg-stage-check'><input id='tournamentGroup' type='checkbox'> Group stage</label>
+                <label class='tg-stage-check'><input id='tournamentKnockout' type='checkbox'> Knockout stage</label>
+              </div>
+              <label id='tournamentQualifiersLabel' class='tg-field' hidden>Advancing per group
                 <select id='tournamentQualifiers'></select>
               </label>
-              <p id='tournamentFormats' class='muted' aria-live='polite'></p>
+              <p id='tournamentFormats' class='muted' style='margin:0;' aria-live='polite'></p>
             </fieldset>
             <button id='tournamentPreviewBtn' class='btn primary' type='submit' disabled>Preview draw</button>
           </form>
