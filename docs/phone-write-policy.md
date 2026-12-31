@@ -133,6 +133,23 @@ still enforces the caller's write permission.
 - `Idempotency-Key` is required, non-empty, and at most 128 characters.
 - The caller must be a managed `admin`.
 
+### Tournament Fixtures
+
+- Each fixture, including a Decider, writes a canonical doubles match with
+  its stable tournament fixture reference. The existing score, position,
+  audit, and rating contracts apply. An idempotency key is mandatory and a
+  retry of the same accepted result does not rate twice.
+- Only an unfilled, resolved fixture in an ongoing tournament accepts a new
+  result. Actual roles may change, but the submitted players must match the
+  eligible teams. A second result or a result for a cancelled fixture is a
+  conflict.
+- Void active dependent Decider and knockout results before correcting a
+  prerequisite. Restore requires an unfilled fixture with the same eligible
+  teams. Independent results remain active. Cancellation preserves this
+  correction workflow but never reopens scoring or declares a champion.
+- A player enrolled in any confirmed tournament cannot be hard-deleted,
+  including after completion or cancellation.
+
 ### Player Deletion
 
 - The target player must exist (except idempotent replays of an already-applied

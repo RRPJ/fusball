@@ -63,6 +63,11 @@ class MatchPlayerPayload(TypedDict):
     after: RatingPayload
 
 
+class TournamentFixtureRef(TypedDict):
+    tournament_id: str
+    fixture_id: str
+
+
 class MatchRecord(TypedDict):
     timestamp: str
     source: str
@@ -77,6 +82,7 @@ class MatchRecord(TypedDict):
     version: NotRequired[int]
     submitted_by: NotRequired[str]
     idempotency_key: NotRequired[str]
+    tournament_fixture: NotRequired[TournamentFixtureRef]
 
 
 class MatchWriteResult(TypedDict):

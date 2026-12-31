@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -33,6 +34,7 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
         self.database_url = DATABASE_URL
         with psycopg.connect(self.database_url, autocommit=True) as conn:
             with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS tournaments")
                 cur.execute("DROP TABLE IF EXISTS player_events")
                 cur.execute("DROP TABLE IF EXISTS player_presence")
                 cur.execute("DROP TABLE IF EXISTS match_events")
@@ -68,6 +70,76 @@ class NeonWriteStoreIntegrationTests(unittest.TestCase):
                     FROM players
                     """
                 )
+
+    def test_tournament_result_rolls_back_retries_and_restores_with_the_canonical_match(
+        self,
+    ) -> None:
+        store = NeonWriteStore(self.database_url)
+        store.add_player("chris")
+        store.add_player("david")
+        team1, team2 = ["alice", "bob"], ["chris", "david"]
+        draft = store.preview_tournament(
+            {
+                "players": team1 + team2,
+                "pairing": "chosen",
+                "pairs": [team1, team2],
+                "placement": "seeded",
+                "group_stage": False,
+                "knockout_stage": True,
+            }
+        )
+        tournament_id = draft["id"]
+        assert isinstance(tournament_id, str)
+        store.change_tournament(tournament_id, "confirm", "test_operator")
+        fixture = {"tournament_id": tournament_id, "fixture_id": "knockout-1-1"}
+        before = store.get_player_ratings(team1 + team2)
+        with psycopg.connect(self.database_url, autocommit=True) as conn, conn.cursor() as cur:
+            cur.execute("ALTER TABLE match_events ADD CHECK (actor_subject <> 'reject_tournament')")
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            store.submit_match(
+                team1, team2, 5, 2, "tournament", "reject_tournament", "failed", fixture
+            )
+        self.assertEqual(store.get_player_ratings(team1 + team2), before)
+        self.assertEqual(store.tournament_views(tournament_id)[0]["status"], "ongoing")
+        self.assertEqual(store.list_match_lifecycle(), [])
+
+        def submit(key):
+            return NeonWriteStore(self.database_url).submit_match(
+                team1, team2, 5, 2, "tournament", "test_operator", key, fixture
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, retry = list(pool.map(submit, ("same-key", "same-key")))
+        self.assertEqual(first, retry)
+        with self.assertRaisesRegex(LifecycleConflict, "already has an active result"):
+            submit("different-key")
+        self.assertEqual(len(store.list_match_lifecycle()), 1)
+        completed = store.tournament_views(tournament_id)
+        self.assertEqual(completed[0]["champion"], 1)
+        with self.assertRaisesRegex(LifecycleConflict, "enrolled in a confirmed tournament"):
+            store.preview_player_deletion("bob")
+
+        with psycopg.connect(self.database_url, autocommit=True) as conn:
+            artifact = build_export_artifact(conn)
+            self.assertTrue(artifact["integrity"]["ok"], artifact["integrity"]["checks"])
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    TRUNCATE tournaments, player_events, player_presence, match_events,
+                             recent_players, match_history, rating_baselines, app_users, players
+                    """
+                )
+            result = restore_export_artifact(conn, artifact)
+            self.assertTrue(result["ok"])
+        self.assertEqual(store.tournament_views(tournament_id), completed)
+        store.change_match_status(
+            first["match_id"], "voided", "test_admin", "Score review", "void", 1
+        )
+        self.assertEqual(store.tournament_views(tournament_id)[0]["status"], "ongoing")
+        store.change_match_status(
+            first["match_id"], "active", "test_admin", "Score verified", "restore", 2
+        )
+        self.assertEqual(store.tournament_views(tournament_id), completed)
 
     def test_submit_match_rolls_back_ratings_when_history_insert_fails(self) -> None:
         store = NeonWriteStore(self.database_url)

@@ -14,6 +14,7 @@ import trueskill
 from services.domain_models import MatchRecord, PlayerRating
 from services.match_history import replay_ratings_from_records
 from services.neon_migrations import apply_migrations, discover_migrations
+from services.tournament_workflow import tournament_integrity
 
 EXPORT_FORMAT = "fusball-neon-export"
 EXPORT_FORMAT_VERSION = 1
@@ -109,6 +110,7 @@ TABLE_SPECS: dict[str, tuple[tuple[str, ...], str]] = {
         ),
         "created_at, id",
     ),
+    "tournaments": (("id", "entry"), "id"),
 }
 
 RESTORE_ORDER = (
@@ -120,6 +122,7 @@ RESTORE_ORDER = (
     "player_presence",
     "match_events",
     "player_events",
+    "tournaments",
 )
 
 JSON_COLUMNS = {
@@ -133,6 +136,7 @@ JSON_COLUMNS = {
     "player_events": {
         "deleted_match_ids",
     },
+    "tournaments": {"entry"},
 }
 
 
@@ -328,8 +332,11 @@ def integrity_report(snapshot: Mapping[str, Any]) -> dict[str, Any]:
             for name, rating in sorted(players.items())
         }
     )
+    records = _records_from_rows(tables["match_history"])
+    checks["tournaments"] = tournament_integrity(
+        {row["id"]: row["entry"] for row in tables["tournaments"]}, records, set(players)
+    )
     if coverage_ok:
-        records = _records_from_rows(tables["match_history"])
         replayed = replay_ratings_from_records(records, baselines)
         rating_mismatches = sorted(
             name

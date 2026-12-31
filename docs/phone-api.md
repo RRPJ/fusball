@@ -29,6 +29,7 @@ default.
   signed-in visitors, with `<meta name="robots" content="noindex, nofollow">`
   and zero-dependency interactive SVG charts.
 - `GET /phone` renders the operator UI.
+- `GET /tournaments/<id>` renders a confirmed tournament's read-only spectator page.
 - `GET /login` renders the Clerk sign-in page only in strict `clerk` mode. In
   other modes it redirects to `/phone`.
 - `GET /static/*` serves versioned CSS and JavaScript assets.
@@ -130,6 +131,47 @@ Unlike `/`, `/stats` does not cache snapshots in `localStorage`; network or API
 failures show an inline error banner with a Retry control. Active filters and
 key selections synchronize to URL query parameters (`system`, `scope`, `mode`,
 `player`/`players`, `series`, `h2h1`, `h2h2`, `tab`).
+
+## Tournaments
+
+Open **Tournaments** in `/phone` to draw a new competition or resume any
+confirmed one. Select 4–16 distinct existing players in an even count; away
+players are eligible. Choose strength-balanced or manual pairs and random
+(default) or seeded placement. Preview the actual draw before confirming it.
+Confirmation locks the roster, partners, placement, and stages; offense and
+defense are still chosen at each fixture.
+
+| Teams | Group only | Knockout only | Group + knockout: qualifiers per group |
+| --- | --- | --- | --- |
+| 2 | — | Yes | — |
+| 3 | Yes | — | 2 |
+| 4 | Yes | Yes | 2 or 4 |
+| 5 | Yes | — | 2 or 4 |
+| 6 | — | — | 1 or 2 |
+| 7 | — | — | 1 or 2 |
+| 8 | — | Yes | 1, 2, or 4 |
+
+Group standings use wins, goal difference, and then goals scored. A tie
+affecting the winner, qualification, or seeding creates a Decider (a mini
+round robin when more than two teams tie). Its scores do not change group
+totals. The group placements seed the knockout bracket without byes.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/tournaments/setup` | Player identifiers and the allowed formats by team count |
+| `GET /api/tournaments` | Confirmed tournament summaries (`id`, `confirmed_at`, `status`, `champion`, `group_stage`, `knockout_stage`, `qualifiers`, `teams`), newest first |
+| `POST /api/tournaments/preview` | Body: `players`, `pairing` (`balanced` or `chosen`), `pairs` for chosen pairs, `placement` (`random` or `seeded`), Boolean `group_stage` and `knockout_stage`, and `qualifiers` for the combined format |
+| `POST /api/tournaments/<id>/confirm` | Confirm the saved draw without rerolling |
+| `DELETE /api/tournaments/<id>/preview` | Discard an unconfirmed preview |
+| `POST /api/tournaments/<id>/fixtures/<fixture_id>/result` | Submit a finished doubles result in fixture-side order with an `Idempotency-Key`; team arrays are offense-first |
+| `POST /api/tournaments/<id>/cancel` | Permanently cancel an ongoing tournament with `{"confirm": true}`; does not void results |
+| `GET /api/public/tournaments/<id>` | Anonymous view with teams (including exposed `average_level`), `balance_spread`, draw order (`placement`), fixtures and scores (including `state`, `winner`, `group`, `round`, `slot`), standings (including `advances`, `tied`, `needs_decider`), status, and champion; drafts return `404` |
+
+Only the last endpoint and the spectator page are public. Tournament
+operation uses the existing write authorization. Public responses omit
+raw `*_mu`/`*_sigma`, `strength`, actor, audit, rating snapshot, and idempotency fields. Managed admins use
+the normal match void/restore routes; admin match records linked to a
+tournament include `tournament_fixture` (`tournament_id`, `fixture_id`).
 
 ## Authentication
 

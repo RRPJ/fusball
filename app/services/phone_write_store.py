@@ -29,6 +29,7 @@ from services.domain_models import (
     PlayerRating,
     RatingPayload,
     RatingSystem,
+    TournamentFixtureRef,
     validate_match_mode,
     validate_rating_system,
     validate_scope,
@@ -59,8 +60,22 @@ from services.neon_data_safety import check_neon_readiness
 from services.store_contracts import (
     BaseWriteStore,
     LifecycleConflict,
+    MatchIdempotencyMismatch,
     ReplayParityError,
     WriteStoreConfig,
+)
+from services.tournament_workflow import (
+    TournamentAction,
+    TournamentEntry,
+    TournamentNotFound,
+    enrolled,
+    guard_correction,
+    guard_player_deletion,
+    new_preview,
+    project_tournament_views,
+    require_scoreable,
+    tournament_view,
+    transition,
 )
 
 RATING_TOLERANCE = 1e-9
@@ -428,6 +443,11 @@ class ShelveWriteStore(BaseWriteStore):
                     "version": int(record.get("version", 1)),
                     "submitted_by": record.get("submitted_by"),
                     "events": self.list_match_events(match_id),
+                    **(
+                        {"tournament_fixture": record["tournament_fixture"]}
+                        if "tournament_fixture" in record
+                        else {}
+                    ),
                 }
             )
             if len(result) >= limit:
@@ -472,6 +492,7 @@ class ShelveWriteStore(BaseWriteStore):
         source: str,
         actor_subject: str = "legacy:shared-credential",
         idempotency_key: str | None = None,
+        tournament_fixture: TournamentFixtureRef | None = None,
     ) -> MatchWriteResult:
         db_path = self.db_dir / "playerdb"
         logfile_path = self.db_dir / "logfile.log"
@@ -479,16 +500,17 @@ class ShelveWriteStore(BaseWriteStore):
 
         if idempotency_key and any(self.db_dir.glob("match_history*")):
             with shelve.open(str(self.db_dir / "match_history")) as history:
-                for match_id in history:
-                    record = history[match_id]
+                for existing_id in history:
+                    record = history[existing_id]
                     if record.get("idempotency_key") == idempotency_key:
                         if (
                             list(record["team1"]) != team1
                             or list(record["team2"]) != team2
                             or int(record["score1"]) != score1
                             or int(record["score2"]) != score2
+                            or record.get("tournament_fixture") != tournament_fixture
                         ):
-                            raise LifecycleConflict(
+                            raise MatchIdempotencyMismatch(
                                 "idempotency key was already used for another match"
                             )
                         return {
@@ -498,17 +520,33 @@ class ShelveWriteStore(BaseWriteStore):
                             "score1": int(record["score1"]),
                             "score2": int(record["score2"]),
                             "winner": list(record["winner"]),
-                            "match_id": match_id,
+                            "match_id": existing_id,
                         }
 
-        with shelve.open(str(db_path)) as players:
-            before_ratings = {name: players[name] for team in (team1, team2) for name in team}
-            updated = calculate_rating_update(players, team1, team2, score1, score2)
-            for name in team1 + team2:
-                players[name] = updated[name]
-            after_ratings = {name: players[name] for team in (team1, team2) for name in team}
+        if tournament_fixture is not None:
+            if idempotency_key and any(self.db_dir.glob("match_events*")):
+                with shelve.open(str(self.db_dir / "match_events"), flag="r") as events:
+                    if any(event.get("request_id") == idempotency_key for event in events.values()):
+                        raise LifecycleConflict(
+                            "idempotency key was already used for a match event"
+                        )
+            require_scoreable(
+                self._tournament_entry(tournament_fixture["tournament_id"]),
+                self._all_history_records().values(),
+                tournament_fixture["fixture_id"],
+                team1,
+                team2,
+            )
 
+        before_ratings: dict[str, PlayerRating] = {}
+        match_id = None
         try:
+            with shelve.open(str(db_path)) as players:
+                before_ratings = {name: players[name] for name in team1 + team2}
+                updated = calculate_rating_update(players, team1, team2, score1, score2)
+                for name in team1 + team2:
+                    players[name] = updated[name]
+                after_ratings = {name: players[name] for name in team1 + team2}
             append_match_log(
                 str(logfile_path),
                 team1,
@@ -529,6 +567,7 @@ class ShelveWriteStore(BaseWriteStore):
                 source=source,
                 actor_subject=actor_subject,
                 idempotency_key=idempotency_key,
+                tournament_fixture=tournament_fixture,
             )
             with shelve.open(str(self.db_dir / "match_events")) as events:
                 event_id = uuid4().hex
@@ -544,9 +583,13 @@ class ShelveWriteStore(BaseWriteStore):
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
         except Exception:
-            with shelve.open(str(db_path)) as players:
-                for name, rating in before_ratings.items():
-                    players[name] = rating
+            if before_ratings:
+                with shelve.open(str(db_path)) as players:
+                    for name, rating in before_ratings.items():
+                        players[name] = rating
+            if match_id is not None:
+                with shelve.open(str(self.db_dir / "match_history")) as history:
+                    del history[match_id]
             raise
 
         return {
@@ -564,6 +607,56 @@ class ShelveWriteStore(BaseWriteStore):
             return {}
         with shelve.open(str(self.db_dir / "match_history")) as history:
             return {match_id: history[match_id] for match_id in history}
+
+    def _tournament_entries(self) -> list[TournamentEntry]:
+        if not any(self.db_dir.glob("tournaments*")):
+            return []
+        with shelve.open(str(self.db_dir / "tournaments"), flag="r") as entries:
+            return list(entries.values())
+
+    def _tournament_entry(self, tournament_id: str) -> TournamentEntry:
+        if not any(self.db_dir.glob("tournaments*")):
+            raise TournamentNotFound(tournament_id)
+        with shelve.open(str(self.db_dir / "tournaments"), flag="r") as entries:
+            if tournament_id not in entries:
+                raise TournamentNotFound(tournament_id)
+            return entries[tournament_id]
+
+    def preview_tournament(self, setup: dict[str, object]) -> dict[str, object]:
+        ratings = self._read_all_players() if self._playerdb_exists() else {}
+        entry = new_preview(ratings, setup)
+        with shelve.open(str(self.db_dir / "tournaments")) as entries:
+            entries[entry["id"]] = entry
+        return tournament_view(entry, (), ratings=ratings)
+
+    def change_tournament(
+        self, tournament_id: str, action: TournamentAction, actor_subject: str
+    ) -> dict[str, object] | None:
+        entry = self._tournament_entry(tournament_id)
+        records = self._all_history_records().values()
+        updated = transition(entry, action, actor_subject, self.list_player_keys(), records)
+        with shelve.open(str(self.db_dir / "tournaments")) as entries:
+            if updated is None:
+                del entries[tournament_id]
+            elif updated != entry:
+                entries[tournament_id] = updated
+        if updated is None:
+            return None
+        return tournament_view(updated, records, ratings=self._read_all_players())
+
+    def tournament_views(self, tournament_id: str | None = None) -> list[dict[str, object]]:
+        entries = (
+            self._tournament_entries()
+            if tournament_id is None
+            else [self._tournament_entry(tournament_id)]
+        )
+        ratings = self._read_all_players() if tournament_id is not None else None
+        return project_tournament_views(
+            entries,
+            self._all_history_records().values(),
+            summary=tournament_id is None,
+            ratings=ratings,
+        )
 
     def _baseline_ratings(
         self,
@@ -621,6 +714,15 @@ class ShelveWriteStore(BaseWriteStore):
             raise LifecycleConflict("match version changed")
         if current_status == normalized_status:
             raise LifecycleConflict(f"match is already {normalized_status}")
+
+        if link := record.get("tournament_fixture"):
+            guard_correction(
+                self._tournament_entry(link["tournament_id"]),
+                records.values(),
+                link,
+                record,
+                normalized_status,
+            )
 
         with shelve.open(str(self.db_dir / "playerdb")) as players:
             current = dict(players.items())
@@ -720,6 +822,7 @@ class ShelveWriteStore(BaseWriteStore):
         players = self._read_all_players()
         if player_name not in players:
             raise KeyError(player_name)
+        guard_player_deletion(self._tournament_entries(), player_name)
         records = self._all_history_records()
         ordered = [records[match_id] for match_id in sorted(records)]
         baselines = self._read_baseline_ratings_readonly(records, players)
@@ -758,6 +861,7 @@ class ShelveWriteStore(BaseWriteStore):
         current_players = self._read_all_players()
         if player_name not in current_players:
             raise KeyError(player_name)
+        guard_player_deletion(self._tournament_entries(), player_name)
 
         records = self._all_history_records()
         ordered_ids = sorted(records)
@@ -921,6 +1025,118 @@ class NeonWriteStore(BaseWriteStore):
 
     def readiness(self) -> dict[str, object]:
         return check_neon_readiness(self.database_url)
+
+    @staticmethod
+    def _tournament_entry(cur, tournament_id: str) -> TournamentEntry:
+        cur.execute("SELECT entry FROM tournaments WHERE id = %s", (tournament_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise TournamentNotFound(tournament_id)
+        return row[0]
+
+    def _tournament_records(self, cur, tournament_ids: list[str]) -> list[MatchRecord]:
+        if not tournament_ids:
+            return []
+        cur.execute(
+            """
+            SELECT id, status, version, submitted_by, idempotency_key, record_payload
+            FROM match_history
+            WHERE status = 'active'
+              AND record_payload ? 'tournament_fixture'
+              AND record_payload -> 'tournament_fixture' ->> 'tournament_id' = ANY(%s)
+            """,
+            (tournament_ids,),
+        )
+        return self._decode_history_rows(cur.fetchall())
+
+    def _transaction_ratings_for_players(self, cur, names: set[str]) -> dict[str, PlayerRating]:
+        if not names:
+            return {}
+        cur.execute(
+            """
+            SELECT name, offense_mu, offense_sigma, defense_mu, defense_sigma
+            FROM players
+            WHERE name = ANY(%s)
+            ORDER BY name
+            """,
+            (sorted(names),),
+        )
+        return self._ratings_from_rows(cur.fetchall())
+
+    def preview_tournament(self, setup: dict[str, object]) -> dict[str, object]:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
+            ratings = self._transaction_ratings(cur)
+            entry = new_preview(ratings, setup)
+            cur.execute(
+                "INSERT INTO tournaments (id, entry) VALUES (%s, %s::jsonb)",
+                (entry["id"], json.dumps(entry)),
+            )
+        return tournament_view(entry, (), ratings=ratings)
+
+    def change_tournament(
+        self, tournament_id: str, action: TournamentAction, actor_subject: str
+    ) -> dict[str, object] | None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('fusball-rating-replay'))")
+            entry = self._tournament_entry(cur, tournament_id)
+            players = []
+            if entry["state"] == "draft" and action == "confirm":
+                cur.execute("SELECT name FROM players")
+                players = [row[0] for row in cur.fetchall()]
+            records = self._tournament_records(cur, [tournament_id])
+            updated = transition(entry, action, actor_subject, players, records)
+            if updated is None:
+                cur.execute("DELETE FROM tournaments WHERE id = %s", (tournament_id,))
+            elif updated != entry:
+                cur.execute(
+                    "UPDATE tournaments SET entry = %s::jsonb WHERE id = %s",
+                    (json.dumps(updated), tournament_id),
+                )
+            ratings = (
+                self._transaction_ratings_for_players(cur, enrolled(updated))
+                if updated is not None
+                else None
+            )
+        return None if updated is None else tournament_view(updated, records, ratings=ratings)
+
+    def tournament_views(self, tournament_id: str | None = None) -> list[dict[str, object]]:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            if tournament_id is None:
+                cur.execute(
+                    "SELECT entry FROM tournaments WHERE entry ->> 'state' <> 'draft' "
+                    "ORDER BY entry ->> 'confirmed_at' DESC, id"
+                )
+                entries: list[TournamentEntry] = [row[0] for row in cur.fetchall()]
+                ratings: dict[str, PlayerRating] | None = None
+            else:
+                entry = self._tournament_entry(cur, tournament_id)
+                entries = [entry] if entry["state"] != "draft" else []
+                ratings = (
+                    self._transaction_ratings_for_players(cur, enrolled(entries[0]))
+                    if entries
+                    else None
+                )
+            records = self._tournament_records(cur, [entry["id"] for entry in entries])
+        return project_tournament_views(
+            entries, records, summary=tournament_id is None, ratings=ratings
+        )
+
+    @staticmethod
+    def _guard_tournament_participant(cur, player_name: str) -> None:
+        cur.execute(
+            """
+            SELECT 1 FROM tournaments
+            WHERE entry ->> 'state' <> 'draft' AND entry -> 'draw' -> 'teams' @> %s::jsonb
+            LIMIT 1
+            """,
+            (json.dumps([{"players": [player_name]}]),),
+        )
+        if cur.fetchone() is not None:
+            raise LifecycleConflict(
+                "Player is enrolled in a confirmed tournament and cannot be deleted."
+            )
 
     def list_player_keys(self) -> list[str]:
         with self._connect() as conn:
@@ -1311,6 +1527,11 @@ class NeonWriteStore(BaseWriteStore):
                 "version": int(record.get("version", 1)),
                 "submitted_by": record.get("submitted_by"),
                 "events": events_by_match.get(record["id"], []),
+                **(
+                    {"tournament_fixture": record["tournament_fixture"]}
+                    if "tournament_fixture" in record
+                    else {}
+                ),
             }
             for record in records
         ]
@@ -1469,6 +1690,7 @@ class NeonWriteStore(BaseWriteStore):
         source: str,
         actor_subject: str = "legacy:shared-credential",
         idempotency_key: str | None = None,
+        tournament_fixture: TournamentFixtureRef | None = None,
     ) -> MatchWriteResult:
         winning_team = team1 if score1 > score2 else team2
         players_to_lock = team1 + team2
@@ -1493,8 +1715,9 @@ class NeonWriteStore(BaseWriteStore):
                             or list(payload["team2"]) != team2
                             or int(payload["score1"]) != score1
                             or int(payload["score2"]) != score2
+                            or payload.get("tournament_fixture") != tournament_fixture
                         ):
-                            raise LifecycleConflict(
+                            raise MatchIdempotencyMismatch(
                                 "idempotency key was already used for another match"
                             )
                         return {
@@ -1506,6 +1729,24 @@ class NeonWriteStore(BaseWriteStore):
                             "winner": list(payload["winner"]),
                             "match_id": str(existing[0]),
                         }
+
+                if tournament_fixture is not None:
+                    if idempotency_key:
+                        cur.execute(
+                            "SELECT 1 FROM match_events WHERE request_id = %s", (idempotency_key,)
+                        )
+                        if cur.fetchone() is not None:
+                            raise LifecycleConflict(
+                                "idempotency key was already used for a match event"
+                            )
+                    tournament_id = tournament_fixture["tournament_id"]
+                    require_scoreable(
+                        self._tournament_entry(cur, tournament_id),
+                        self._tournament_records(cur, [tournament_id]),
+                        tournament_fixture["fixture_id"],
+                        team1,
+                        team2,
+                    )
 
                 cur.execute(
                     """
@@ -1584,6 +1825,8 @@ class NeonWriteStore(BaseWriteStore):
                 }
                 if idempotency_key:
                     record_payload["idempotency_key"] = idempotency_key
+                if tournament_fixture is not None:
+                    record_payload["tournament_fixture"] = tournament_fixture
 
                 cur.execute(
                     """
@@ -1686,7 +1929,7 @@ class NeonWriteStore(BaseWriteStore):
                         "idempotent": True,
                     }
 
-                self._assert_transaction_replay_parity(cur)
+                _, _, records = self._assert_transaction_replay_parity(cur)
                 cur.execute(
                     """
                     SELECT status, version
@@ -1706,6 +1949,16 @@ class NeonWriteStore(BaseWriteStore):
                     raise LifecycleConflict("match version changed")
                 if current_status == normalized_status:
                     raise LifecycleConflict(f"match is already {normalized_status}")
+
+                record = next(record for record in records if record["id"] == match_id)
+                if link := record.get("tournament_fixture"):
+                    guard_correction(
+                        self._tournament_entry(cur, link["tournament_id"]),
+                        records,
+                        link,
+                        record,
+                        normalized_status,
+                    )
 
                 next_version = current_version + 1
                 cur.execute(
@@ -1762,6 +2015,7 @@ class NeonWriteStore(BaseWriteStore):
                 players = self._transaction_ratings(cur)
                 if player_name not in players:
                     raise KeyError(player_name)
+                self._guard_tournament_participant(cur, player_name)
                 players, baselines, records = self._load_transaction_replay_state(
                     cur, current=players
                 )
@@ -1811,6 +2065,7 @@ class NeonWriteStore(BaseWriteStore):
                 current_players = self._transaction_ratings(cur)
                 if player_name not in current_players:
                     raise KeyError(player_name)
+                self._guard_tournament_participant(cur, player_name)
 
                 current_players, baselines, ordered_records = (
                     self._assert_transaction_replay_parity(cur, current=current_players)

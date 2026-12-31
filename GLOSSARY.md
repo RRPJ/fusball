@@ -1,14 +1,23 @@
 # Fusball
 
-The shared language for players, matches, and standings in the fusball app.
+The shared language for players, matches, standings, and tournaments in the fusball app.
 
 ## Language
 
 **Balanced lineup**:
 A **Lineup** whose teams and positions give the most evenly matched contest possible for the players in it. *Avoid*: fair lineup (fair is about sharing playtime).
 
+**Decider**:
+A **Tournament match** played to resolve a **Group stage** tie that affects the winner, qualification, or knockout seeding. Its score does not change the original group totals.
+
 **Form**:
 A player's recent match performance across their last five matches in a selected time period, based solely on win/loss outcomes and independent of the **Rating system**. *Avoid*: win rate, streak.
+
+**Group stage**:
+A stage of a **Tournament** in which each team plays every other team in its group. Group standings determine which teams advance.
+
+**Knockout stage**:
+A stage of a **Tournament** in which a loss eliminates a team and the final determines the winner.
 
 **Leaderboard**:
 An ordered view of players for a selected **Rating system**, performance metric, and time period.
@@ -36,3 +45,12 @@ The public, read-only league statistics page at `/stats` presenting overview act
 
 **Suggested lineup**:
 A **Balanced lineup** of the **Present players** who have played least in the current **Play session**. *Avoid*: auto lineup, random lineup.
+
+**Tournament**:
+A standalone competition whose matches determine its own winner if it finishes. A **Tournament** is not defined by a **Play session** or a league season.
+
+**Tournament match**:
+A rated league match that also counts toward the outcome of a **Tournament**.
+
+**Tournament team**:
+A pair of players who compete together throughout a **Tournament**.

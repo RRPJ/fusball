@@ -108,6 +108,21 @@ commits state, audit event, and rebuilt ratings together.
 
 Do not bypass `change_match_status` with direct SQL updates.
 
+## Tournaments Migration (`0007_tournaments.sql`)
+
+Migration `0007` adds the `tournaments` table and a partial unique index on
+active tournament fixture references in `match_history`. No existing record
+is rewritten. Encrypt and retain the tournament definitions and match history
+in the same backup; integrity checks validate enrolled rosters and active
+fixture links. As with other migrations, restore with code matching the
+backup's exact schema manifest.
+
+The legacy shelve importer does not migrate tournaments. It rejects sources
+with confirmed tournaments or linked history and rejects imports into targets
+with confirmed tournaments. Do not copy linked history without its definitions.
+Roll back the deployment and database environment together; an older runtime
+does not enforce tournament correction and participant-deletion guards.
+
 After running shelve -> Neon import, verify parity before any cutover:
 
 ```bash
@@ -136,6 +151,7 @@ The export contains:
 - players and exact offense/defense rating components;
 - rating baselines, matches, lifecycle state, append-only match events, and
   append-only player events;
+- tournament draw definitions and match fixture links;
 - recent-player ordering, expiring hosted presence, and application users/roles;
 - per-table SHA-256 checksums and replay/audit integrity results.
 
@@ -267,7 +283,7 @@ data-shape assumptions:
    ```
 
    This script copies the repo's `app/playerdb*`, `app/recentplayers*`,
-   `app/match_history*`, and `app/logfile.log` into
+   `app/match_history*`, `app/tournaments*`, and `app/logfile.log` into
    `backups/<timestamp>/`.
 4. The script does not currently copy `match_events*`, `player_events*`, or
    `rating_baselines*`. If those lifecycle shelves exist, copy them from the
@@ -294,10 +310,13 @@ Use this when data corruption or a failed migration is suspected.
 
 1. Stop every phone API process using the target data.
 2. Identify the target backup folder under `backups/<timestamp>/`.
-3. Copy backup artifacts back into the original selected data directory:
+3. Keep the failed directory intact for investigation. Restore into an empty
+   directory, then point the runtime there. Copy these artifacts from the same
+   snapshot; when a shelf is absent, leave it absent:
    - `playerdb*`
    - `recentplayers*`
    - `match_history*` (if present)
+   - `tournaments*` (if present; restore alongside the matching history)
    - `match_events*` (if present)
    - `player_events*` (if present)
    - `rating_baselines*` (if present)

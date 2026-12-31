@@ -1,0 +1,290 @@
+{% macro fixture_card(fixture, team_names, extra_class='') %}
+<article class='tg-fixture{% if extra_class %} {{ extra_class }}{% endif %} tg-fixture--{{ fixture.state }}'>
+  <div class='tg-fixture-head'>
+    <span class='tg-fixture-label'>{{ fixture.label }}</span>
+    <span class='tg-badge tg-badge--{{ fixture.state }}'>{{ fixture.state | capitalize }}</span>
+  </div>
+  <div class='tg-match-teams'>
+    <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team1 %} tg-team--winner{% elif not fixture.team1 %} tg-team--tbd{% endif %}'>
+      <span class='tg-match-side-name'>{{ team_names.get(fixture.team1, 'To be decided') }}</span>
+      <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[0] }}{% else %}&ndash;{% endif %}</span>
+    </div>
+    <div class='tg-match-side{% if fixture.winner is not none and fixture.winner == fixture.team2 %} tg-team--winner{% elif not fixture.team2 %} tg-team--tbd{% endif %}'>
+      <span class='tg-match-side-name'>{{ team_names.get(fixture.team2, 'To be decided') }}</span>
+      <span class='tg-match-side-score'>{% if fixture.score %}{{ fixture.score[1] }}{% else %}&ndash;{% endif %}</span>
+    </div>
+  </div>
+  {% if fixture.score %}
+  <div class='tg-match-score-line'>{{ fixture.score | join(' - ') }}</div>
+  {% endif %}
+</article>
+{% endmacro %}
+<!doctype html>
+<html lang='en'>
+<head>
+  <meta charset='utf-8'>
+  <meta name='viewport' content='width=device-width, initial-scale=1'>
+  <meta name='robots' content='noindex, nofollow'>
+  <title>Tournament | Fusball</title>
+  <link rel='stylesheet' href="{{ url_for('static', filename='css/public.css') }}?v={{ asset_version }}">
+  <link rel='stylesheet' href="{{ url_for('static', filename='css/tournament.css') }}?v={{ asset_version }}">
+</head>
+<body class='tg-root'>
+  {% set team_names = dict() %}
+  {% set team_levels = dict() %}
+  {% for team in tournament.teams %}
+    {% set _ = team_names.update({team.id: team.players | join(' + ')}) %}
+    {% set _ = team_levels.update({team.id: team.average_level}) %}
+  {% endfor %}
+  {% if tournament.group_stage and tournament.knockout_stage %}
+    {% set format_summary = 'Group + knockout · ' ~ tournament.qualifiers ~ ' advance per group' %}
+  {% elif tournament.group_stage %}
+    {% set format_summary = 'Group stage only' %}
+  {% else %}
+    {% set format_summary = 'Knockout stage only' %}
+  {% endif %}
+  {% set status_label = tournament.status | capitalize %}
+  {% set qualify_count = tournament.qualifiers if tournament.knockout_stage else 1 %}
+  {% set spread = tournament.balance_spread %}
+  {% if spread is not none %}
+    {% if spread <= 1.5 %}
+      {% set balance_label = 'Very even field' %}
+    {% elif spread <= 3.0 %}
+      {% set balance_label = 'Balanced field' %}
+    {% else %}
+      {% set balance_label = 'Wide spread' %}
+    {% endif %}
+  {% endif %}
+  <div class='page'>
+    <header class='masthead'>
+      <a class='brand' href='/'><span class='brand-mark' aria-hidden='true'>F</span><span>Fusball <small>Matchday Gazette</small></span></a>
+      <nav aria-label='Main navigation'><a href='/'>Leaderboard</a> <a href='/stats'>Stats</a></nav>
+    </header>
+    <main>
+      <section class='hero tg-hero tg-hero--{{ tournament.status }}'>
+        <div class='tg-hero-top'>
+          <p class='eyebrow'>Doubles competition &bull; Spectator view</p>
+          <span class='tg-badge tg-badge--{{ tournament.status }}'>{{ status_label }}</span>
+        </div>
+        <h1>Tournament</h1>
+        <p class='tg-hero-format'>{{ format_summary }} &bull; {{ tournament.teams | length }} teams</p>
+        <div class='tg-hero-meta'>
+          {% if tournament.confirmed_at %}
+          <span>Confirmed <time data-iso='{{ tournament.confirmed_at }}' datetime='{{ tournament.confirmed_at }}'>{{ tournament.confirmed_at[:16].replace('T', ' ') }} UTC</time></span>
+          {% endif %}
+          {% if spread is not none %}
+          <span>Field balance: {{ '%.2f' | format(spread) }} lvl spread ({{ balance_label }})</span>
+          {% endif %}
+        </div>
+
+        {% if tournament.champion %}
+        <div class='tg-hero-banner tg-hero-banner--champion'>
+          <div>
+            <span class='tg-champion-label'>Champion:</span>
+            <span class='tg-champion-name'>{{ team_names[tournament.champion] }}</span>
+          </div>
+          {% if team_levels.get(tournament.champion) is not none %}
+          <span class='tg-level-pill'>Lvl {{ '%.2f' | format(team_levels[tournament.champion]) }}</span>
+          {% endif %}
+        </div>
+        {% elif tournament.status == 'cancelled' %}
+        <div class='tg-hero-banner tg-hero-banner--cancelled'>
+          Cancelled permanently. Existing results remain rated. No champion was declared.
+        </div>
+        {% endif %}
+
+        <div class='tg-hero-actions'>
+          <a class='tg-btn-refresh' href='{{ request.path }}'>Refresh results</a>
+          <span class='tg-updated'>Last updated <time data-iso='{{ updated_at_iso }}' datetime='{{ updated_at_iso }}'>{{ updated_at_display }}</time></span>
+        </div>
+      </section>
+
+      {% if tournament.groups %}
+      <div class='tg-groups-grid{% if tournament.groups | length > 1 %} tg-groups-grid--two{% endif %}'>
+        {% for group, rows in tournament.groups.items() %}
+        {% set ns = namespace(has_decider=false) %}
+        {% for row in rows %}
+          {% if row.needs_decider %}{% set ns.has_decider = true %}{% endif %}
+        {% endfor %}
+        <section class='standings'>
+          <div class='tg-section-head'>
+            <h2>Group {{ group }} standings</h2>
+            {% if ns.has_decider %}
+            <span class='tg-badge tg-badge--decider'>Pending Decider</span>
+            {% elif tournament.knockout_stage %}
+            <p class='tg-section-note'>Top {{ tournament.qualifiers }} advance</p>
+            {% else %}
+            <p class='tg-section-note'>1st place wins</p>
+            {% endif %}
+          </div>
+          <div class='tg-table-wrap'>
+            <table class='tg-standings-table'>
+              <thead>
+                <tr>
+                  <th aria-label='Rank'>#</th>
+                  <th class='tg-col-team'>Team</th>
+                  <th><abbr title='Played'>P</abbr></th>
+                  <th><abbr title='Wins'>W</abbr></th>
+                  <th><abbr title='Goal difference'>GD</abbr></th>
+                  <th><abbr title='Goals for'>GF</abbr></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in rows %}
+                <tr class='{% if row.advances %}tg-row--advancing{% endif %}{% if row.needs_decider %} tg-row--decider{% endif %}'>
+                  <td>{{ row.rank }}</td>
+                  <td class='tg-col-team'>
+                    <div class='tg-team-cell'>
+                      <span class='tg-team-cell-name'>{{ team_names[row.team] }}</span>
+                      {% if row.needs_decider %}
+                      <span class='tg-inline-tag tg-inline-tag--decider'>Decider</span>
+                      {% elif row.tied %}
+                      <span class='tg-inline-tag tg-inline-tag--tie'>Tied</span>
+                      {% elif row.advances %}
+                      <span class='tg-inline-tag tg-inline-tag--advance'>{% if tournament.knockout_stage %}Q{% else %}1st{% endif %}</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                  <td class='tg-num'>{{ row.played }}</td>
+                  <td class='tg-num tg-num-wins'>{{ row.wins }}</td>
+                  <td class='tg-num'>{% if row.goal_difference > 0 %}+{% endif %}{{ row.goal_difference }}</td>
+                  <td class='tg-num'>{{ row.goals_for }}</td>
+                </tr>
+                {% if loop.index == qualify_count and not loop.last %}
+                <tr class='tg-cutoff'>
+                  <td colspan='6'>{% if tournament.knockout_stage %}Qualification cutoff (top {{ qualify_count }} advance){% else %}Champion cutoff (1st place wins){% endif %}</td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% set decider_fixtures = tournament.fixtures | selectattr('stage', 'equalto', 'decider') | list %}
+      {% if decider_fixtures %}
+      <section class='standings tg-decider-section'>
+        <div class='tg-section-head'>
+          <h2>Deciders</h2>
+          <span class='tg-badge tg-badge--decider'>Tie-breakers</span>
+        </div>
+        <p class='tg-decider-note'>Decider scores resolve a group tie without changing original group totals.</p>
+        <div class='tg-fixtures-grid'>
+          {% for fixture in decider_fixtures %}
+            {{ fixture_card(fixture, team_names, 'tg-fixture--decider') }}
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      {% set knockout_fixtures = tournament.fixtures | selectattr('stage', 'equalto', 'knockout') | list %}
+      {% if knockout_fixtures %}
+      {% set rounds = [] %}
+      {% for size, rname in [(4, 'Quarterfinals'), (2, 'Semifinals'), (1, 'Final')] %}
+        {% set matches = knockout_fixtures | selectattr('round', 'equalto', size) | list %}
+        {% if matches %}
+          {% set _ = rounds.append((size, rname, matches)) %}
+        {% endif %}
+      {% endfor %}
+      <section class='standings'>
+        <div class='tg-section-head'>
+          <h2>Knockout stage</h2>
+          <p class='tg-section-note'>Single elimination</p>
+        </div>
+        <div class='tg-bracket'>
+          {% for size, rname, matches in rounds %}
+          <div class='tg-bracket-round{% if size == 1 %} tg-bracket-round--final{% endif %}'>
+            <h3 class='tg-bracket-round-title'>{{ rname }}</h3>
+            <div class='tg-bracket-pairs'>
+              {% for pair in matches | batch(2) %}
+              <div class='tg-bracket-pair'>
+                {% for fixture in pair %}
+                  {{ fixture_card(fixture, team_names, 'tg-bracket-match') }}
+                {% endfor %}
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+          <div class='tg-bracket-round tg-bracket-round--champion'>
+            <h3 class='tg-bracket-round-title'>Champion</h3>
+            <div class='tg-bracket-champion-wrap'>
+              {% if tournament.champion %}
+              <div class='tg-bracket-champion'>
+                <span class='tg-bracket-champion-label'>Winner</span>
+                <span class='tg-bracket-champion-name'>{{ team_names[tournament.champion] }}</span>
+              </div>
+              {% elif tournament.status == 'cancelled' %}
+              <div class='tg-bracket-champion tg-bracket-champion--empty'>
+                <span class='tg-bracket-champion-label'>Cancelled</span>
+                <span class='tg-bracket-champion-name'>No champion</span>
+              </div>
+              {% else %}
+              <div class='tg-bracket-champion tg-bracket-champion--empty'>
+                <span class='tg-bracket-champion-label'>TBD</span>
+                <span class='tg-bracket-champion-name'>To be decided</span>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+
+      {% set group_fixtures = tournament.fixtures | selectattr('stage', 'equalto', 'group') | list %}
+      {% if group_fixtures %}
+      <section class='standings'>
+        <div class='tg-section-head'>
+          <h2>Group stage matches</h2>
+          <p class='tg-section-note'>{{ group_fixtures | selectattr('state', 'equalto', 'completed') | list | length }} of {{ group_fixtures | length }} completed</p>
+        </div>
+        <div class='tg-fixtures-grid'>
+          {% for fixture in group_fixtures %}
+            {{ fixture_card(fixture, team_names) }}
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      <section class='standings'>
+        <div class='tg-section-head'>
+          <h2>Draw order &amp; seeding</h2>
+          <p class='tg-section-note'>Initial team draw (not final standings)</p>
+        </div>
+        <ul class='tg-draw-list'>
+          {% for team_id in tournament.placement %}
+          <li class='tg-draw-item'>
+            <div class='tg-draw-item-left'>
+              <span class='tg-seed-tag'>#{{ loop.index }}</span>
+              <span class='tg-draw-name'>{{ team_names[team_id] }}</span>
+            </div>
+            {% if team_levels.get(team_id) is not none %}
+            <span class='tg-level-pill'>Lvl {{ '%.2f' | format(team_levels[team_id]) }}</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% if spread is not none %}
+        <div class='tg-balance-bar'>
+          <strong>Field balance:</strong>
+          <span>{{ '%.2f' | format(spread) }} lvl spread between highest and lowest team average exposed TrueSkill level</span>
+          <span class='tg-badge'>{{ balance_label }}</span>
+        </div>
+        {% endif %}
+      </section>
+    </main>
+    <footer>Fusball &bull; Matchday Gazette &bull; Read-only spectator view</footer>
+  </div>
+  <script>
+    document.querySelectorAll('time[data-iso]').forEach(el => {
+      const date = new Date(el.dataset.iso);
+      if (!Number.isNaN(date.getTime())) {
+        el.textContent = date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      }
+    });
+  </script>
+</body>
+</html>

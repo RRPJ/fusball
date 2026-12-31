@@ -20,6 +20,7 @@ from blueprints.admin import create_admin_blueprint
 from blueprints.auth import create_auth_blueprint
 from blueprints.health import create_health_blueprint
 from blueprints.read import create_read_blueprint
+from blueprints.tournaments import create_tournaments_blueprint
 from blueprints.write import create_write_blueprint
 from flask import Flask, g, jsonify, redirect, render_template, request
 from services.auth import (
@@ -105,10 +106,12 @@ def _compute_asset_version(app: Flask) -> str:
         "css/phone-gazette.css",
         "css/public.css",
         "css/stats.css",
+        "css/tournament.css",
         "js/login.js",
         "js/phone.js",
         "js/public.js",
         "js/stats.js",
+        "js/tournaments.js",
     ):
         asset_path = static_folder / relative_path
         try:
@@ -334,6 +337,7 @@ def create_app(
     app.register_blueprint(create_admin_blueprint(ctx))
 
     asset_version = _compute_asset_version(app)
+    app.register_blueprint(create_tournaments_blueprint(ctx, asset_version))
 
     @app.get("/phone")
     def phone_view() -> str:

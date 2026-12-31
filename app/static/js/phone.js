@@ -3,7 +3,10 @@
     const stepSections = [null, document.getElementById('step1'), document.getElementById('step2'), document.getElementById('step3'), document.getElementById('step4')];
     const leaderboardSection = document.getElementById('leaderboardSection');
     const adminMatchesSection = document.getElementById('adminMatchesSection');
+    const matchEntryNavBtn = document.getElementById('matchEntryNavBtn');
     const adminNavBtn = document.getElementById('adminNavBtn');
+    const tournamentNavBtn = document.getElementById('tournamentNavBtn');
+    const tournamentsSection = document.getElementById('tournamentsSection');
     const appContent = document.getElementById('appContent');
     const stickyBar = document.getElementById('stickyBar');
     const slotToElement = {
@@ -520,6 +523,7 @@
       state.offlineReason = nextReason;
       state.lastOfflineAt = Date.now();
       state.lineupVersion += 1;
+      tournamentPanel.invalidate();
       abortInFlightGets();
       document.body.classList.add('offline');
       leaderboardSection.classList.add('active');
@@ -546,13 +550,16 @@
       state.offline = false;
       state.offlineReason = '';
       document.body.classList.remove('offline');
-      leaderboardSection.classList.toggle('active', state.step === 1);
+      leaderboardSection.classList.toggle(
+        'active', state.step === 1 && !tournamentsSection.classList.contains('active')
+      );
       renderOfflineBanner();
       setStatus('API online again.', 'ok');
       renderPresenceStatus();
       renderOddsStatus();
       renderLeaderboardFreshness();
       renderLiveStatus();
+      if (tournamentsSection.classList.contains('active')) tournamentPanel.open();
     }
 
     function abortInFlightGets() {
@@ -745,6 +752,7 @@
 
     async function apiFetch(url, options = {}) {
       const method = (options.method || 'GET').toUpperCase();
+      const { writeAccess = method !== 'GET', ...fetchOptions } = options;
       if (state.offline && !options.allowOffline) {
         throw new Error('API offline.');
       }
@@ -788,20 +796,20 @@
 
       try {
         const response = await fetch(url, {
-          ...options,
+          ...fetchOptions,
           headers,
           signal: controller.signal,
           cache: method === 'GET' ? 'no-store' : options.cache,
         });
         const authRetry = !!options.__authRetry;
-        if (AUTH_MODE !== 'clerk' && !managedToken && !authRetry && response.status === 401 && method === 'GET' && !options.allowOffline) {
+        if (AUTH_MODE !== 'clerk' && !managedToken && !authRetry && response.status === 401 && !writeAccess && !options.allowOffline) {
           const retried = await retryReadAuth(url, options, suppliedReadPin, suppliedWritePin);
           if (retried) {
             trackOutcome = 'success';
             return retried;
           }
         }
-        if (AUTH_MODE !== 'clerk' && !managedToken && !authRetry && (response.status === 401 || response.status === 403) && method !== 'GET') {
+        if (AUTH_MODE !== 'clerk' && !managedToken && !authRetry && (response.status === 401 || response.status === 403) && writeAccess) {
           const retried = retryWriteAuth(url, options, suppliedWritePin);
           if (retried) {
             trackOutcome = 'success';
@@ -1988,8 +1996,10 @@
         if (!isStepComplete(i)) return;
       }
       state.step = target;
+      closeTournamentView();
       adminMatchesSection.classList.remove('active');
       adminNavBtn.classList.remove('active');
+      matchEntryNavBtn.classList.add('active');
       for (let i = 1; i <= 4; i += 1) {
         stepButtons[i].classList.toggle('active', i === state.step);
         stepSections[i].classList.toggle('active', i === state.step);
@@ -2032,17 +2042,47 @@
       if (state.offline || !state.isAdmin) {
         return;
       }
+      closeTournamentView();
       for (let i = 1; i <= 4; i += 1) {
         stepButtons[i].classList.remove('active');
         stepSections[i].classList.remove('active');
       }
       leaderboardSection.classList.remove('active');
       adminMatchesSection.classList.add('active');
+      matchEntryNavBtn.classList.remove('active');
       adminNavBtn.classList.add('active');
       document.getElementById('backBtn').style.visibility = 'visible';
       document.getElementById('nextBtn').style.display = 'none';
       document.getElementById('submitBtn').style.display = 'none';
       setAdminTab(state.adminTab);
+    }
+
+    const tournamentPanel = window.attachTournamentPanel(apiFetch, createIdempotencyKey, () => {
+      invalidatePlayerStatsCache();
+      return refreshLeaderboard().catch(e => setStatus(e.message, 'bad'));
+    });
+
+    function closeTournamentView() {
+      if (tournamentsSection.classList.contains('active')) tournamentPanel.invalidate();
+      tournamentsSection.classList.remove('active');
+      tournamentNavBtn.classList.remove('active');
+      document.body.classList.remove('tournament-mode');
+    }
+
+    function showTournamentView() {
+      if (state.offline || tournamentNavBtn.hidden) return;
+      for (let i = 1; i <= 4; i += 1) {
+        stepButtons[i].classList.remove('active');
+        stepSections[i].classList.remove('active');
+      }
+      leaderboardSection.classList.remove('active');
+      adminMatchesSection.classList.remove('active');
+      matchEntryNavBtn.classList.remove('active');
+      adminNavBtn.classList.remove('active');
+      tournamentsSection.classList.add('active');
+      tournamentNavBtn.classList.add('active');
+      document.body.classList.add('tournament-mode');
+      tournamentPanel.open();
     }
 
     async function refreshLeaderboard() {
@@ -2406,7 +2446,14 @@
             setAdminMatchesStatus(error.message, 'bad');
           });
         });
-        card.append(title, details, audit, button);
+        card.append(title, details);
+        if (match.tournament_fixture) {
+          const link = document.createElement('a');
+          link.href = `/tournaments/${encodeURIComponent(match.tournament_fixture.tournament_id)}`;
+          link.textContent = `Tournament fixture: ${match.tournament_fixture.fixture_id}`;
+          card.append(link);
+        }
+        card.append(audit, button);
         container.appendChild(card);
       }
     }
@@ -2771,7 +2818,10 @@
     stepButtons[2].addEventListener('click', () => setStep(2));
     stepButtons[3].addEventListener('click', () => setStep(3));
     stepButtons[4].addEventListener('click', () => setStep(4));
+    matchEntryNavBtn.addEventListener('click', () => setStep(state.step || 1));
     adminNavBtn.addEventListener('click', showAdminView);
+    tournamentNavBtn.addEventListener('click', showTournamentView);
+    document.getElementById('tournamentExitBtn').addEventListener('click', () => setStep(1));
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.step === 2) {
         refreshPresenceInBackground();
@@ -2811,10 +2861,14 @@
       });
       if (!identityResponse.ok) {
         setAdminVisibility(false);
+        tournamentNavBtn.hidden = AUTH_MODE === 'clerk' || Boolean(window.Clerk && Clerk.session);
+        if (tournamentNavBtn.hidden && tournamentsSection.classList.contains('active')) setStep(1);
         return;
       }
       const identity = await identityResponse.json();
       const isAdmin = identity.role === 'admin';
+      tournamentNavBtn.hidden = identity.role !== 'operator' && !isAdmin;
+      if (tournamentNavBtn.hidden && tournamentsSection.classList.contains('active')) setStep(1);
       const becameAdmin = isAdmin && !state.isAdmin;
       setAdminVisibility(isAdmin);
       if ((refreshAdminMatches || becameAdmin) && isAdmin) {
@@ -2916,6 +2970,8 @@
               }
               activeSessionId = null;
               setAdminVisibility(false);
+              tournamentNavBtn.hidden = false;
+              if (tournamentsSection.classList.contains('active')) setStep(1);
               mountHybridSignedOutUi();
             }
           }

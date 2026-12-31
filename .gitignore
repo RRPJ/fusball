@@ -92,6 +92,7 @@ app/match_history
 app/match_history.bak
 app/match_history.dat
 app/match_history.dir
+app/tournaments*
 sandbox/dev-data/
 
 # PyBuilder

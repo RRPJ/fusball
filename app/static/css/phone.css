@@ -324,7 +324,12 @@
       color: #ffd4d4;
       font-size: 0.83rem;
     }
-    body.offline section[id^='step'] { display: none !important; }
+    body.offline section[id^='step'], body.offline #tournamentsSection { display: none !important; }
+    body.offline #tournamentNavBtn { display: none; }
+    body.tournament-mode:not(.offline) #stickyBar,
+    body.tournament-mode:not(.offline) .progress { display: none; }
+    .tournament-form:not([hidden]) { display: grid; gap: .75rem; }
+    .tournament-form fieldset { min-width: 0; }
     body.offline .sticky { display: none; }
     .review-score { font-size: 1.05rem; font-weight: 700; color: var(--accent); margin-top: 6px; }
     .review-quip { margin-top: 8px; color: var(--accent); font-weight: 600; }
